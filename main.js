@@ -2057,6 +2057,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ===== 8D. Supplier Loading Audit (Import Fabric Rolls & Verification) =====
     const btnLoadFabricSample = document.getElementById('btnLoadFabricSample');
+    const btnDownloadAuditTemplate = document.getElementById('btnDownloadAuditTemplate');
     const btnImportSupplierPl = document.getElementById('btnImportSupplierPl');
     const supplierPlFileInput = document.getElementById('supplierPlFileInput');
     const btnPasteSupplierPl = document.getElementById('btnPasteSupplierPl');
@@ -2100,7 +2101,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return (val && val > 0) ? val : 250;
     }
 
-    function computeEstimatedDiamCm(lenCm, cbmPerRoll, wtKg, mode) {
+    function computeEstimatedDiamCm(lenCm, cbmPerRoll, wtKg, mode, rowDensity = null) {
         if (mode === 'box-cbm' && cbmPerRoll > 0 && lenCm > 0) {
             return Math.sqrt((cbmPerRoll * 1e6) / lenCm);
         }
@@ -2108,18 +2109,19 @@ document.addEventListener('DOMContentLoaded', () => {
             return Math.sqrt((4 * cbmPerRoll * 1e6) / (Math.PI * lenCm));
         }
         if (mode === 'weight' && wtKg > 0 && lenCm > 0) {
-            const rho = getAuditDensityKgM3();
+            const rho = (rowDensity && rowDensity > 0) ? rowDensity : getAuditDensityKgM3();
             return Math.sqrt((4 * (wtKg / rho) * 1e6) / (Math.PI * lenCm));
         }
         return null;
     }
 
-    function applyDiamEstimateToRow(tr, mode) {
+    function applyDiamEstimateToRow(tr, mode, useRowDensity = false) {
         if (!tr || !mode || mode === 'manual') return false;
         const lenCm = parseFloat(tr.querySelector('.audit-row-len')?.value) || 0;
         const cbmPerRoll = parseFloat(tr.querySelector('.audit-row-cbm')?.value) || 0;
         const wtKg = parseFloat(tr.querySelector('.audit-row-wt')?.value) || 0;
-        const estDiam = computeEstimatedDiamCm(lenCm, cbmPerRoll, wtKg, mode);
+        const rowRho = useRowDensity ? (parseFloat(tr.dataset.estDensity) || null) : null;
+        const estDiam = computeEstimatedDiamCm(lenCm, cbmPerRoll, wtKg, mode, rowRho);
         if (!estDiam || !isFinite(estDiam) || estDiam <= 1) return false;
 
         const radInp = tr.querySelector('.audit-row-rad');
@@ -2137,12 +2139,12 @@ document.addEventListener('DOMContentLoaded', () => {
         return true;
     }
 
-    function recalculateAllAuditDiameters(silent = false) {
+    function recalculateAllAuditDiameters(silent = false, useRowDensity = false) {
         const mode = auditDiamEstMode?.value || 'manual';
         if (mode === 'manual' || !auditFabricSkuBody) return;
         let updated = 0;
         auditFabricSkuBody.querySelectorAll('tr').forEach(tr => {
-            if (applyDiamEstimateToRow(tr, mode)) updated++;
+            if (applyDiamEstimateToRow(tr, mode, useRowDensity)) updated++;
         });
         if (!silent) {
             if (updated > 0) {
@@ -2188,6 +2190,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pairText = auditRadMode === 'radius' ? `Ø = ${parseFloat(dCm.toFixed(2))} cm` : `R = ${parseFloat((dCm / 2).toFixed(2))} cm`;
 
         const tr = document.createElement('tr');
+        if (row.estDensity) tr.dataset.estDensity = row.estDensity;
         tr.innerHTML = `
             <td class="audit-row-idx" style="text-align:center;font-weight:700;">${idx}</td>
             <td><input type="text" class="audit-row-name" value="${String(row.name || `Vải mã ${idx}`).replace(/"/g, '&quot;')}"></td>
@@ -2289,6 +2292,30 @@ document.addEventListener('DOMContentLoaded', () => {
         return Math.round(w * 10) / 10;
     }
 
+    function inferFabricDensityKgM3(fabText = '', gsm = 0) {
+        const t = String(fabText || '').toLowerCase();
+        let rho = 250;
+        if (/(fleece|polar|sherpa|velour|plush|therma)/.test(t)) rho = 195;
+        else if (/(woven|kaki|khaki|denim|twill|canvas)/.test(t)) rho = 320;
+        else if (/(rib|elastane|spandex|2\*2|1\*1)/.test(t)) rho = 280;
+        else if (/(jersey|voan|mesh|chiffon)/.test(t)) rho = 220;
+        else if (/(terry|french\s*terry)/.test(t)) rho = 250;
+
+        if (gsm >= 300) rho = Math.min(340, rho + 15);
+        else if (gsm > 0 && gsm <= 170) rho = Math.max(180, rho - 15);
+        return rho;
+    }
+
+    function normalizeContTypeCode(rawType = '') {
+        const s = String(rawType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!s) return '';
+        if (s.includes('45')) return '45hc';
+        if (s.includes('40hq') || s.includes('40hc')) return '40hc';
+        if (s.includes('40dc') || s.includes('40gp') || s === '40') return '40dc';
+        if (s.includes('20')) return '20dc';
+        return '';
+    }
+
     function parseSupplierPackingListMatrix(matrixRows, sourceName = 'Packing List NCC', sheetName = '') {
         if (!Array.isArray(matrixRows) || matrixRows.length === 0) return null;
         const sheetContMatch = String(sheetName || '').trim().match(/\b[A-Z]{4}\d{7}\b/);
@@ -2297,20 +2324,29 @@ document.addEventListener('DOMContentLoaded', () => {
         // 1. Locate header row by keyword scoring
         let headerIdx = -1;
         let bestScore = 0;
-        const colMap = { cont: -1, desc: -1, color: -1, width: -1, qty: -1, nw: -1, cbm: -1, lot: -1 };
+        const colMap = { cont: -1, contType: -1, desc: -1, fab: -1, color: -1, width: -1, qty: -1, nw: -1, cbm: -1, outerDiam: -1, gsm: -1, lot: -1 };
 
         for (let r = 0; r < Math.min(45, matrixRows.length); r++) {
             const row = matrixRows[r] || [];
             let score = 0;
             let qtyPrio = 0;
-            const tempMap = { cont: -1, desc: -1, color: -1, width: -1, qty: -1, nw: -1, cbm: -1, lot: -1 };
+            const tempMap = { cont: -1, contType: -1, desc: -1, fab: -1, color: -1, width: -1, qty: -1, nw: -1, cbm: -1, outerDiam: -1, gsm: -1, lot: -1 };
             row.forEach((cell, c) => {
                 const txt = String(cell || '').toLowerCase().replace(/\s+/g, ' ').trim();
                 if (!txt) return;
-                if (tempMap.cont < 0 && /(container|cont\b|cntr)/.test(txt)) { tempMap.cont = c; score += 3; }
+                if (tempMap.contType < 0 && /(cont.*type|loại\s*cont|size\s*type)/.test(txt)) { tempMap.contType = c; score += 1; }
+                else if (tempMap.cont < 0 && /(container|cont\b|cntr)/.test(txt)) { tempMap.cont = c; score += 3; }
+
                 if (tempMap.width < 0 && /(width|khổ|kho\b|w\(cm\))/.test(txt)) { tempMap.width = c; score += 3; }
                 if (tempMap.nw < 0 && /(n\.w|net\s*w|weight|k\.l|trọng lượng|nw\b)/.test(txt) && !/gross|g\.w/.test(txt)) { tempMap.nw = c; score += 3; }
                 if (tempMap.cbm < 0 && /(volume|cbm|cube|m3|m³)/.test(txt)) { tempMap.cbm = c; score += 3; }
+
+                // Outer Diameter (strictly exclude CORE / TUBE / INNER diameter!)
+                if (tempMap.outerDiam < 0 && /(outer\s*diam|đường\s*kính|diam|ø)/.test(txt) && !/(core|lõi|tube|inner)/.test(txt)) {
+                    tempMap.outerDiam = c; score += 3;
+                }
+                if (tempMap.gsm < 0 && /(gsm|g\/m2|g\/m²|định\s*lượng)/.test(txt)) { tempMap.gsm = c; score += 1; }
+                if (tempMap.fab < 0 && /(fabrication|chất\s*liệu|ingredient|material)/.test(txt)) { tempMap.fab = c; score += 1; }
 
                 // Prioritize PKGS / ROLLS count; NEVER match "ROLL NO" / "CTN NO" / "QTY (YARDS)"
                 if (!/(yds|yard|meter|metre|price|amount|usd|unit|no\.|no\b|#|\bid\b|code|rfid)/.test(txt)) {
@@ -2325,7 +2361,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
 
-                if (tempMap.desc < 0 && /(desc|item|fabric|style|art|mã|tên|quality|iman)/.test(txt)) { tempMap.desc = c; score += 2; }
+                if (tempMap.desc < 0 && /(desc|item|style|po\b|art|mã|tên|quality|iman)/.test(txt)) { tempMap.desc = c; score += 2; }
                 if (tempMap.color < 0 && /(color|colour|màu)/.test(txt)) { tempMap.color = c; score += 1; }
                 if (tempMap.lot < 0 && /(lot|batch|dye)/.test(txt)) { tempMap.lot = c; score += 1; }
             });
@@ -2340,8 +2376,16 @@ document.addEventListener('DOMContentLoaded', () => {
             return null;
         }
 
+        // Capture sheet-level fabrication hint from top rows (e.g. "NKN-F8M188 K3280 ... FLEECE ... 260G/M2")
+        let sheetFabHint = '';
+        for (let r = 0; r < headerIdx; r++) {
+            const line = (matrixRows[r] || []).join(' ').trim();
+            if (/(fleece|terry|rib|jersey|cotton|poly|gsm|g\/m2)/i.test(line)) sheetFabHint += ' ' + line;
+        }
+
         // 2. Scan data rows after headerIdx
         let currentCont = defaultCont;
+        let detectedContType = '';
         const groups = new Map(); // key = cont||name||widthCm
 
         for (let r = headerIdx + 1; r < matrixRows.length; r++) {
@@ -2358,22 +2402,31 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (contCell && contCell.length >= 4 && !/^(total|summary)/i.test(contCell)) {
                 currentCont = contCell;
             }
+            if (!detectedContType && colMap.contType >= 0) {
+                const ct = normalizeContTypeCode(row[colMap.contType]);
+                if (ct) detectedContType = ct;
+            }
 
             const widthCm = colMap.width >= 0 ? normalizeWidthCm(row[colMap.width]) : 0;
             const nw = colMap.nw >= 0 ? parsePlNumeric(row[colMap.nw]) : 0;
             const cbm = colMap.cbm >= 0 ? parsePlNumeric(row[colMap.cbm]) : 0;
+            const outerDiam = colMap.outerDiam >= 0 ? parsePlNumeric(row[colMap.outerDiam]) : 0;
+            const gsm = colMap.gsm >= 0 ? parsePlNumeric(row[colMap.gsm]) : 0;
             let qty = colMap.qty >= 0 ? Math.round(parsePlNumeric(row[colMap.qty])) : 0;
 
             // Skip non-data / header-repeat / empty metric rows
-            if (widthCm <= 0 || (nw <= 0 && cbm <= 0)) continue;
+            if (widthCm <= 0 || (nw <= 0 && cbm <= 0 && outerDiam <= 0)) continue;
             if (qty <= 0) qty = 1; // roll-by-roll row without PKGS count
 
             const descRaw = colMap.desc >= 0 ? String(row[colMap.desc] || '').trim() : '';
+            const fabRaw = colMap.fab >= 0 ? String(row[colMap.fab] || '').trim() : '';
             const colorRaw = colMap.color >= 0 ? String(row[colMap.color] || '').trim() : '';
             const lotRaw = colMap.lot >= 0 ? String(row[colMap.lot] || '').trim() : '';
             let baseName = [descRaw, colorRaw].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-            if (!baseName) baseName = lotRaw ? `Lot ${lotRaw}` : `Vải ${widthCm}cm`;
+            if (!baseName) baseName = fabRaw || (lotRaw ? `Lot ${lotRaw}` : `Vải ${widthCm}cm`);
             if (baseName.length > 36) baseName = baseName.slice(0, 36).trim();
+
+            const rowDensity = inferFabricDensityKgM3(`${fabRaw} ${descRaw} ${sheetFabHint}`, gsm);
 
             const skuKey = `${currentCont}|||${baseName}|||${widthCm}`;
             if (!groups.has(skuKey)) {
@@ -2383,13 +2436,20 @@ document.addEventListener('DOMContentLoaded', () => {
                     lenCm: widthCm,
                     totalQty: 0,
                     totalNw: 0,
-                    totalCbm: 0
+                    totalCbm: 0,
+                    diamSum: 0,
+                    diamQty: 0,
+                    estDensity: rowDensity
                 });
             }
             const g = groups.get(skuKey);
             g.totalQty += qty;
             g.totalNw += nw;
             g.totalCbm += cbm;
+            if (outerDiam > 5 && outerDiam < 150) {
+                g.diamSum += outerDiam * qty;
+                g.diamQty += qty;
+            }
         }
 
         if (groups.size === 0) return null;
@@ -2397,17 +2457,20 @@ document.addEventListener('DOMContentLoaded', () => {
         // 3. Build per-container & aggregate lists
         const containers = new Map();
         const allRows = [];
-        const oceanContPattern = /^[A-Z]{4}\d{7}$/;
 
         groups.forEach(g => {
             const wtPerRoll = g.totalQty > 0 ? (g.totalNw / g.totalQty) : 0;
             const cbmPerRoll = g.totalQty > 0 ? (g.totalCbm / g.totalQty) : 0;
+            const explicitDiamCm = g.diamQty > 0 ? (g.diamSum / g.diamQty) : 0;
             const item = {
                 containerNo: g.containerNo,
                 name: g.name,
                 lenCm: g.lenCm,
                 wt: wtPerRoll,
                 cbmPerRoll: cbmPerRoll,
+                diamCm: explicitDiamCm > 0 ? explicitDiamCm : undefined,
+                explicitDiamCm: explicitDiamCm,
+                estDensity: g.estDensity,
                 lotQty: g.totalQty,
                 supQty: g.totalQty
             };
@@ -2416,7 +2479,9 @@ document.addEventListener('DOMContentLoaded', () => {
             containers.get(g.containerNo).push(item);
         });
 
-        return buildPlBundle(sourceName, containers, allRows);
+        const bundle = buildPlBundle(sourceName, containers, allRows);
+        bundle.detectedContType = detectedContType;
+        return bundle;
     }
 
     function buildPlBundle(sourceName, containers, allRows) {
@@ -2428,13 +2493,25 @@ document.addEventListener('DOMContentLoaded', () => {
             (containers.get(ck) || []).forEach(it => {
                 const mk = `${it.name}|||${it.lenCm}`;
                 if (!mergedMap.has(mk)) {
-                    mergedMap.set(mk, { ...it, totalNw: it.wt * it.lotQty, totalCbm: it.cbmPerRoll * it.lotQty });
+                    mergedMap.set(mk, {
+                        ...it,
+                        totalNw: it.wt * it.lotQty,
+                        totalCbm: it.cbmPerRoll * it.lotQty,
+                        diamSum: (it.explicitDiamCm || 0) * it.lotQty,
+                        diamQty: it.explicitDiamCm > 0 ? it.lotQty : 0
+                    });
                 } else {
                     const m = mergedMap.get(mk);
                     m.lotQty += it.lotQty;
                     m.supQty += it.supQty;
                     m.totalNw += it.wt * it.lotQty;
                     m.totalCbm += it.cbmPerRoll * it.lotQty;
+                    if (it.explicitDiamCm > 0) {
+                        m.diamSum += it.explicitDiamCm * it.lotQty;
+                        m.diamQty += it.lotQty;
+                        m.explicitDiamCm = m.diamSum / m.diamQty;
+                        m.diamCm = m.explicitDiamCm;
+                    }
                     m.wt = m.totalNw / m.lotQty;
                     m.cbmPerRoll = m.totalCbm / m.lotQty;
                 }
@@ -2462,12 +2539,30 @@ document.addEventListener('DOMContentLoaded', () => {
             contCount = 1;
         }
 
+        const hasExplicitDiam = rows.some(r => r.explicitDiamCm > 0);
         const hasCbm = rows.some(r => r.cbmPerRoll > 0);
+        let methodDesc = '';
+
         if (auditDiamEstMode) {
-            auditDiamEstMode.value = hasCbm ? 'box-cbm' : 'weight';
-            if (auditDensityWrap) auditDensityWrap.style.display = hasCbm ? 'none' : 'inline-flex';
+            if (hasExplicitDiam) {
+                auditDiamEstMode.value = 'manual';
+                if (auditDensityWrap) auditDensityWrap.style.display = 'none';
+                methodDesc = 'Đường kính đo thực tế (Outer Diameter)';
+            } else if (hasCbm) {
+                auditDiamEstMode.value = 'box-cbm';
+                if (auditDensityWrap) auditDensityWrap.style.display = 'none';
+                methodDesc = 'Box-CBM √(CBM/L)';
+            } else {
+                auditDiamEstMode.value = 'weight';
+                if (auditDensityWrap) auditDensityWrap.style.display = 'inline-flex';
+                methodDesc = 'Cân nặng + Tỷ trọng theo Chất liệu/GSM';
+            }
         }
 
+        const supTypeSel = document.getElementById('auditContType');
+        if (supTypeSel && importedPlData.detectedContType) {
+            supTypeSel.value = importedPlData.detectedContType;
+        }
         const supCntInp = document.getElementById('auditContCount');
         if (supCntInp) supCntInp.value = contCount;
         const supNameInp = document.getElementById('auditSupplierName');
@@ -2476,13 +2571,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         setAuditFabricRows(rows);
-        recalculateAllAuditDiameters(true);
+        if (!hasExplicitDiam) {
+            recalculateAllAuditDiameters(true, !hasCbm);
+        }
 
         const totRolls = rows.reduce((s, r) => s + r.lotQty, 0);
         const totCbm = rows.reduce((s, r) => s + r.cbmPerRoll * r.lotQty, 0);
         const totWt = rows.reduce((s, r) => s + r.wt * r.lotQty, 0);
         if (auditPlSummaryInfo) {
-            auditPlSummaryInfo.innerHTML = `<i class="fas fa-check-circle"></i> <strong>${importedPlData.sourceName}</strong>: ${rows.length} nhóm mã • <strong>${totRolls.toLocaleString()}</strong> cuộn • <strong>${totCbm.toFixed(2)} CBM</strong> • <strong>${totWt.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg</strong> (Đang quy đổi Ø theo <strong>${hasCbm ? 'Box-CBM' : 'Cân nặng'}</strong>)`;
+            auditPlSummaryInfo.innerHTML = `<i class="fas fa-check-circle"></i> <strong>${importedPlData.sourceName}</strong>: ${rows.length} nhóm mã • <strong>${totRolls.toLocaleString()}</strong> cuộn • <strong>${totCbm.toFixed(2)} CBM</strong> • <strong>${totWt.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg</strong> (${hasExplicitDiam ? 'Dùng' : 'Quy đổi Ø theo'} <strong>${methodDesc}</strong>)`;
         }
     }
 
@@ -2518,6 +2615,65 @@ document.addEventListener('DOMContentLoaded', () => {
     if (auditPlContainerFilter) {
         auditPlContainerFilter.addEventListener('change', () => {
             applyImportedPlSelection(auditPlContainerFilter.value);
+        });
+    }
+
+    if (btnDownloadAuditTemplate) {
+        btnDownloadAuditTemplate.addEventListener('click', () => {
+            if (typeof XLSX === 'undefined') {
+                showToast('Thư viện tạo Excel chưa sẵn sàng!', true);
+                return;
+            }
+            const templateRows = [
+                {
+                    'Container No': 'OOLU8997787',
+                    'Container Type': '40HC',
+                    'Style / PO / IMAN': 'JDB-IEH308',
+                    'Fabrication': '100% Poly Therma-Fit Fleece',
+                    'Color': 'GEH CARBON HEATHER',
+                    'Width (cm)': 160,
+                    'Rolls (PKGS)': 120,
+                    'Total N.W. (kg)': 2844,
+                    'Outer Diameter (cm)': 31.5,
+                    'Total CBM (m3)': '',
+                    'GSM': 220
+                },
+                {
+                    'Container No': 'OOLU8997787',
+                    'Container Type': '40HC',
+                    'Style / PO / IMAN': 'NKN-F8M188',
+                    'Fabrication': '60C/40P Siro Fleece K3280',
+                    'Color': '042 DK GREY HEATHER',
+                    'Width (cm)': 183,
+                    'Rolls (PKGS)': 210,
+                    'Total N.W. (kg)': 5040,
+                    'Outer Diameter (cm)': '',
+                    'Total CBM (m3)': 33.6,
+                    'GSM': 260
+                },
+                {
+                    'Container No': 'OOLU8997787',
+                    'Container Type': '40HC',
+                    'Style / PO / IMAN': 'NKN-F8M188',
+                    'Fabrication': '60C/37P/3E 2x2 Rib K3293',
+                    'Color': 'U90 MIDNIGHT NAVY',
+                    'Width (cm)': 119,
+                    'Rolls (PKGS)': 92,
+                    'Total N.W. (kg)': 2211.2,
+                    'Outer Diameter (cm)': '',
+                    'Total CBM (m3)': '',
+                    'GSM': 320
+                }
+            ];
+            const ws = XLSX.utils.json_to_sheet(templateRows);
+            ws['!cols'] = [
+                { wch: 15 }, { wch: 14 }, { wch: 18 }, { wch: 28 }, { wch: 22 },
+                { wch: 12 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 16 }, { wch: 10 }
+            ];
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Audit_Vai_Cuon_NCC');
+            XLSX.writeFile(wb, 'TNG_Supplier_Fabric_Audit_Template.xlsx');
+            showToast('Đã tải file mẫu Excel 11 cột chuẩn (TNG_Supplier_Fabric_Audit_Template.xlsx)!');
         });
     }
 
