@@ -863,7 +863,7 @@ if (shapeType === "fabric") {
                 }
             }
 
-            const canAlongZ = (fabricMode !== "alongX" && fabricMode !== "squareX") &&
+            const canAlongZ = (fabricMode === "alongZ" || fabricMode === "squareZ") &&
                 (p.rotMode !== "locked") && (p.rollL <= CW + 0.001 && p.rollD <= remLen + 0.001) &&
                 (!doorOpts || !doorOpts.enforce || (p.rollL <= doorOpts.doorW + 0.001 && p.rollL <= doorOpts.doorH + 0.001));
 

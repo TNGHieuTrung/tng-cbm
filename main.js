@@ -2933,6 +2933,11 @@ document.addEventListener('DOMContentLoaded', () => {
         // Sync main simulator UI to show the optimal audited fleet
         activeContainers = auditFleet.slice();
         selectedEquipment = contType;
+        const eqInfo = equipmentData[contType];
+        if (eqInfo) {
+            if (simEquipmentLabel) simEquipmentLabel.textContent = activeContainers.length > 1 ? `${eqInfo.label} (Cont 1)` : eqInfo.label;
+            if (hudContainerTitle) hudContainerTitle.textContent = `Container 1 (${eqInfo.label.split(' ')[0]})`;
+        }
         renderContainerTabs(practRes);
         updateUIWithSimulationResult(practRes.activeContainerStats || practRes);
 
