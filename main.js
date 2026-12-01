@@ -2295,7 +2295,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function inferFabricDensityKgM3(fabText = '', gsm = 0) {
         const t = String(fabText || '').toLowerCase();
         let rho = 250;
-        if (/(fleece|polar|sherpa|velour|plush|therma)/.test(t)) rho = 195;
+        if (/(fleece|polar|sherpa|velour|plush|therma)/.test(t)) {
+            rho = /cotton/.test(t) ? 240 : 195;
+        }
         else if (/(woven|kaki|khaki|denim|twill|canvas)/.test(t)) rho = 320;
         else if (/(rib|elastane|spandex|2\*2|1\*1)/.test(t)) rho = 280;
         else if (/(jersey|voan|mesh|chiffon)/.test(t)) rho = 220;
@@ -2956,11 +2958,37 @@ document.addEventListener('DOMContentLoaded', () => {
         const diffPract = practicalCap - supQty;
         const methodGap = practicalCap - methodCap;
         const ratioPct = practicalCap > 0 ? ((supQty / practicalCap) * 100).toFixed(1) : '100.0';
+        const curEstMode = auditDiamEstMode?.value || 'manual';
 
         if (supQty > maxCap) {
-            status = 'danger';
-            pillText = '🔴 BẤT THƯỜNG — NGHI VẤN KHAI KHỐNG';
-            msg = `NCC báo đã đóng ${supQty.toLocaleString()} cây vào ${contCount}×${contType.toUpperCase()}, nhưng trần vật lý tối đa (0% sai số${auditPayload ? ' & tải trọng' : ''}) chỉ chứa được ${maxCap.toLocaleString()} cây. Cần yêu cầu NCC đo lại đường kính/bán kính cuộn vải hoặc kiểm tra lại Packing List!`;
+            // Check if Ø was estimated from CBM and whether Weight+Density confirms physical feasibility
+            let weightFeasibleMax = 0;
+            if (curEstMode === 'box-cbm' || curEstMode === 'cyl-cbm') {
+                const trList = auditFabricSkuBody ? Array.from(auditFabricSkuBody.querySelectorAll('tr')) : [];
+                const wtItems = auditItems.map((it, idx) => {
+                    const rowRho = parseFloat(trList[idx]?.dataset?.estDensity) || getAuditDensityKgM3();
+                    const dEst = computeEstimatedDiamCm(it.lCm, 0, it.weight, 'weight', rowRho);
+                    const dUse = (dEst && dEst > 5 && dEst < it.wCm) ? dEst : it.wCm;
+                    return { ...it, wCm: dUse, hCm: dUse, width: dUse, height: dUse };
+                });
+                const wtMaxRes = simulation.packMultiContainers(wtItems, selectedAlgo, auditFleet, {
+                    marginL: 0, marginW: 0, marginH: 0,
+                    enforceDoorClearance: isDoorClearanceEnforced(),
+                    enforcePayload: auditPayload,
+                    fabricMode: 'auto'
+                });
+                weightFeasibleMax = wtMaxRes.totalPlaced;
+            }
+
+            if (weightFeasibleMax >= supQty) {
+                status = 'ok';
+                pillText = '🟢 ĐẠT CHUẨN (Ø THỰC NHỎ HƠN CBM KHAI BÁO)';
+                msg = `NCC đã xếp thực tế ${supQty.toLocaleString()} cây vào ${contCount}×${contType.toUpperCase()}. Nếu tính theo CBM khai báo trên PL chỉ chứa tối đa ${maxCap.toLocaleString()} cây — chứng tỏ đường kính thực tế của cuộn vải nhỏ hơn mức quy đổi từ CBM (khớp với ước lượng theo Cân nặng & Tỷ trọng, chứa tối đa ${weightFeasibleMax.toLocaleString()} cây).`;
+            } else {
+                status = 'danger';
+                pillText = '🔴 BẤT THƯỜNG — NGHI VẤN KHAI KHỐNG';
+                msg = `NCC báo đã đóng ${supQty.toLocaleString()} cây vào ${contCount}×${contType.toUpperCase()}, nhưng trần vật lý tối đa (0% sai số${auditPayload ? ' & tải trọng' : ''}) chỉ chứa được ${maxCap.toLocaleString()} cây. Cần yêu cầu NCC đo lại đường kính/bán kính cuộn vải hoặc kiểm tra lại Packing List!`;
+            }
         } else if (supQty < Math.floor(practicalCap * 0.94)) {
             status = 'warn';
             pillText = '🟡 CHƯA TỐI ƯU KHÔNG GIAN CONT';

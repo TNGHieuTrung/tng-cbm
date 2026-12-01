@@ -742,7 +742,7 @@ class ContainerSimulation {
 if (shapeType === "fabric") {
     const fabricMode = options.fabricMode || "auto";
     const isStaggered = !(fabricMode === "squareX" || fabricMode === "squareZ");
-    const allowCrossSkuMix = (fabricMode === "auto" && options.mixFabricSkus !== false);
+    const allowCrossSkuMix = (options.mixFabricSkus !== false);
 
     const pool = [];
     let endItemIdx = itemIdx;
@@ -1004,18 +1004,23 @@ if (shapeType === "fabric") {
                         if (enforcePayload && totalPlacedWeight + mp.unitWeight > spec.payload * 1.05) continue;
 
                         const nCols = Math.floor((CW + 0.002) / mp.rollD);
-                        for (let c = 0; c < nCols; c++) {
-                            const rz = Math.round((-CW / 2 + c * mp.rollD) * 1000) / 1000;
-                            const ry = getDropY(rz, mp.rollD);
-                            if (ry + mp.rollD > bayMaxH + 0.001) continue;
-                            const lenMatch = (mp.rollL >= bestChoice.bayLen - 0.18) ? 1 : 0;
-                            const bestLenMatch = bestSlot ? ((bestSlot.mp.rollL >= bestChoice.bayLen - 0.18) ? 1 : 0) : 0;
-                            const betterByMatch = (lenMatch > bestLenMatch) && (ry <= bestSlot?.ry + 0.35);
-                            const sameMatch = (lenMatch === bestLenMatch);
-                            if (!bestSlot ||
-                                betterByMatch ||
-                                (sameMatch && (ry < bestSlot.ry - 0.005 || (Math.abs(ry - bestSlot.ry) <= 0.005 && (mp.rollL > bestSlot.mp.rollL + 0.02 || (Math.abs(mp.rollL - bestSlot.mp.rollL) <= 0.02 && mp.rollVol > bestSlot.mp.rollVol)))))) {
-                                bestSlot = { mp, ry, rz };
+                        const zOffsets = isStaggered ? [0, mp.rollD / 2] : [0];
+                        for (let zoi = 0; zoi < zOffsets.length; zoi++) {
+                            const zOff = zOffsets[zoi];
+                            const colsHere = zOff > 0 ? Math.max(0, Math.floor((CW + 0.002 - zOff) / mp.rollD)) : nCols;
+                            for (let c = 0; c < colsHere; c++) {
+                                const rz = Math.round((-CW / 2 + zOff + c * mp.rollD) * 1000) / 1000;
+                                const ry = getDropY(rz, mp.rollD);
+                                if (ry + mp.rollD > bayMaxH + 0.001) continue;
+                                const lenMatch = (mp.rollL >= bestChoice.bayLen - 0.18) ? 1 : 0;
+                                const bestLenMatch = bestSlot ? ((bestSlot.mp.rollL >= bestChoice.bayLen - 0.18) ? 1 : 0) : 0;
+                                const betterByMatch = (lenMatch > bestLenMatch) && (ry <= bestSlot?.ry + 0.35);
+                                const sameMatch = (lenMatch === bestLenMatch);
+                                if (!bestSlot ||
+                                    betterByMatch ||
+                                    (sameMatch && (ry < bestSlot.ry - 0.005 || (Math.abs(ry - bestSlot.ry) <= 0.005 && (mp.rollL > bestSlot.mp.rollL + 0.02 || (Math.abs(mp.rollL - bestSlot.mp.rollL) <= 0.02 && mp.rollVol > bestSlot.mp.rollVol)))))) {
+                                    bestSlot = { mp, ry, rz };
+                                }
                             }
                         }
                     }
