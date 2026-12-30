@@ -208,7 +208,26 @@ document.addEventListener('DOMContentLoaded', () => {
     // Who chose activeContainers: 'single' (one container), 'auto' (split button), 'picked' (a suggested fleet was
     // clicked) or 'manual' (the user added / removed containers). Only 'manual' fleets survive a cargo change as they are.
     let fleetMode = 'single';
+    // The 3D view and the sticky buttons are shared by two independent tools: the load planner and the supplier audit.
+    // Only the tool whose tab is open draws there, each one with its own cargo and its own containers.
+    let simTool = 'planner'; // 'planner' | 'audit'
+    let auditLoad = null; // { items, fleet, algorithm, options } shown by the supplier audit
     window.simulation = simulation;
+
+    function getShownFleet() {
+        return simTool === 'audit' && auditLoad ? auditLoad.fleet : activeContainers;
+    }
+
+    function setSimTool(tool) {
+        if (tool === simTool) return;
+        simTool = tool;
+        if (tool === 'audit') {
+            // Keep the load that belongs to the verdict on screen; before the first audit show the rolls of the table
+            drawAuditLoad(lastAuditReport && auditLoad ? auditLoad : readAuditLoad());
+        } else {
+            applyBestFit();
+        }
+    }
 
     function selectEquipment(eqKey, isManual = false) {
         if (!equipmentData[eqKey]) return;
@@ -326,6 +345,7 @@ document.addEventListener('DOMContentLoaded', () => {
             tab.classList.add('active');
 
             const targetTab = tab.getAttribute('data-tab');
+            setSimTool(targetTab === 'supplier-audit' ? 'audit' : 'planner');
             if (targetTab === 'load-planner') {
                 if (loadPlannerSection) loadPlannerSection.style.display = 'block';
                 if (simulationSection) simulationSection.style.display = 'block';
@@ -1155,6 +1175,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function applyBestFit() {
+        if (simTool !== 'planner') return; // recalculated when the planner tab is opened again
         const bestInfo = evaluateBestFit(getCargoData());
 
         // Update Banner UI
@@ -1228,26 +1249,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function runLiveSimulation() {
         clearTimeout(liveSimTimeout);
-        if (!simulation) return;
+        if (!simulation || simTool !== 'planner') return;
         const cargoItems = getLoadableCargo();
         const selectedAlgo = getSelectedAlgorithm();
         if (!activeContainers || activeContainers.length === 0) {
             activeContainers = [selectedEquipment || '20dc'];
         }
         const result = simulation.packCargo(cargoItems, selectedAlgo, activeContainers, getPackingOptions());
+        showSimulationResult(result);
+    }
+
+    function showSimulationResult(result) {
+        const fleet = getShownFleet();
+        const data = equipmentData[fleet[0]] || equipmentData['40hc'];
         renderContainerTabs(result);
         renderSmartFleetPills();
-        const firstEq = activeContainers[0] || selectedEquipment || '20dc';
-        const data = equipmentData[firstEq] || equipmentData['40hc'];
         const hudContainerTitle = document.getElementById('hudContainerTitle');
         if (hudContainerTitle) hudContainerTitle.textContent = `Container 1 (${data.label.split(' ')[0]})`;
-        if (simEquipmentLabel) simEquipmentLabel.textContent = activeContainers.length > 1 ? `${data.label} (Cont 1)` : data.label;
+        const resultHeader = document.getElementById('resultContainerHeader');
+        if (resultHeader) resultHeader.textContent = `Container 1 (${data.label}) - Kết quả tải trọng & xếp dỡ`;
+        if (simEquipmentLabel) simEquipmentLabel.textContent = fleet.length > 1 ? `${data.label} (Cont 1)` : data.label;
         updateUIWithSimulationResult(result.activeContainerStats || result);
     }
 
     function renderSmartFleetPills() {
         if (!smartFleetBar || !smartFleetPills) return;
-        if (!lastSmartFleetPlans || lastSmartFleetPlans.length === 0) {
+        if (simTool === 'audit' || !lastSmartFleetPlans || lastSmartFleetPlans.length === 0) {
             smartFleetBar.style.display = 'none';
             return;
         }
@@ -1285,13 +1312,17 @@ document.addEventListener('DOMContentLoaded', () => {
         // Container Tabs bar is always visible so user can see container status and click "+ Thêm cont" anytime
         containerTabsBar.style.display = 'flex';
 
+        // The audited containers are set in the supplier form, so they cannot be added, split or removed here
+        const fleet = getShownFleet();
+        const isEditable = simTool === 'planner';
         if (btnAutoSplit) {
             const hasOverflow = (simResult && simResult.totalUnplaced > 0);
-            btnAutoSplit.style.display = (hasOverflow || activeContainers.length > 1) ? 'inline-flex' : 'none';
+            btnAutoSplit.style.display = isEditable && (hasOverflow || fleet.length > 1) ? 'inline-flex' : 'none';
         }
+        if (btnAddCont) btnAddCont.style.display = isEditable ? '' : 'none';
 
         containerTabsList.innerHTML = '';
-        activeContainers.forEach((eqKey, idx) => {
+        fleet.forEach((eqKey, idx) => {
             const data = equipmentData[eqKey] || equipmentData['40hc'];
             const contStats = (simResult && simResult.containers && simResult.containers[idx]) || null;
             const util = contStats ? contStats.utilization : '0.0';
@@ -1307,7 +1338,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <span><i class="fas fa-box"></i> Cont ${idx + 1} (${eqKey.toUpperCase()})</span>
                 <span class="cont-tab-badge">${util}%</span>
                 ${overloadMark}
-                ${activeContainers.length > 1 ? `<i class="fas fa-times-circle cont-tab-del" data-del-index="${idx}" title="Xóa Container này"></i>` : ''}
+                ${isEditable && fleet.length > 1 ? `<i class="fas fa-times-circle cont-tab-del" data-del-index="${idx}" title="Xóa Container này"></i>` : ''}
             `;
 
             btn.addEventListener('click', (e) => {
@@ -1538,14 +1569,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     setTimeout(() => {
                         loadingOverlay.style.display = 'none';
 
-                        // Evaluate Best Fit and Run
-                        evaluateBestFitAndSync();
+                        runOpenTool();
                     }, 250);
                 }
             }, 100);
         } else {
-            evaluateBestFitAndSync();
+            runOpenTool();
         }
+    }
+
+    function runOpenTool() {
+        if (simTool === 'audit') runSupplierAudit();
+        else evaluateBestFitAndSync();
     }
 
     const planBtn = document.getElementById('planBtn');
@@ -1562,8 +1597,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function openSummaryManifestModal() {
         if (!summaryModal) return;
-        const cargoItems = getCargoData();
-        const fleet = (activeContainers && activeContainers.length > 0) ? activeContainers : [selectedEquipment || '20dc'];
+        const cargoItems = simTool === 'audit' && auditLoad ? auditLoad.items : getCargoData();
+        const fleet = getShownFleet();
         const firstData = equipmentData[fleet[0]] || equipmentData['40hc'];
 
         // Aggregate actual placed counts per SKU across all containers in simulation
@@ -2381,6 +2416,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }).join('');
     }
 
+    // Booking, customer and layout inputs only apply to the loading plan, not to the supplier audit report
+    function showPlanSheetInputs(visible) {
+        [loadingPlanModal?.querySelector('.plan-meta-inputs'), planLayoutModeSwitcher].forEach(el => {
+            if (el) el.style.visibility = visible ? '' : 'hidden';
+        });
+    }
+
     function openLoadingPlanPdfModal() {
         if (!simulation || !loadingPlanModal) return;
         if (!simulation.multiContainerData || simulation.multiContainerData.length === 0) {
@@ -2392,6 +2434,7 @@ document.addEventListener('DOMContentLoaded', () => {
             planJobRefInput.value = `TNG-LP-${todayTag}`;
         }
         cachedReportContainers = simulation.captureAllContainersReportData();
+        showPlanSheetInputs(true);
         renderLoadingPlanSheet();
         loadingPlanModal.style.display = 'flex';
     }
@@ -2948,6 +2991,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!hasExplicitDiam) {
             recalculateAllAuditDiameters(true, !hasCbm);
         }
+        discardAuditResult();
 
         const totRolls = rows.reduce((s, r) => s + r.lotQty, 0);
         const totCbm = rows.reduce((s, r) => s + r.cbmPerRoll * r.lotQty, 0);
@@ -3253,10 +3297,46 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // The supplier form as a load for the 3D view: TNG practical benchmark (2% L/W margin, hex nesting, crosswise door fill)
+    function readAuditLoad() {
+        const contType = document.getElementById('auditContType')?.value || '40hc';
+        const contCount = Math.max(1, parseInt(document.getElementById('auditContCount')?.value) || 1);
+        return {
+            items: getAuditFabricCargoItems(),
+            fleet: Array(contCount).fill(contType),
+            algorithm: getSelectedAlgorithm(),
+            options: {
+                marginL: 2, marginW: 2, marginH: 0,
+                enforceDoorClearance: isDoorClearanceEnforced(),
+                enforcePayload: document.getElementById('auditEnforcePayload')?.checked !== false,
+                fabricMode: 'auto'
+            }
+        };
+    }
+
+    function drawAuditLoad(load) {
+        if (!simulation) return null;
+        auditLoad = load;
+        const result = simulation.packMultiContainers(load.items, load.algorithm, load.fleet, load.options);
+        showSimulationResult(result);
+        return result;
+    }
+
+    // A newly loaded lot makes the previous verdict, door picture and report outdated
+    function discardAuditResult() {
+        lastAuditReport = null;
+        if (auditVerdictBox) auditVerdictBox.style.display = 'none';
+        if (audit3dDoorPreview) audit3dDoorPreview.style.display = 'none';
+        if (audit3dDoorPlaceholder) audit3dDoorPlaceholder.style.display = '';
+        if (simTool === 'audit') drawAuditLoad(readAuditLoad());
+    }
+
     function runSupplierAudit() {
-        if (!simulation) return;
-        const auditItems = getAuditFabricCargoItems();
-        if (!auditItems || auditItems.length === 0) {
+        if (!simulation || simTool !== 'audit') return;
+        const load = readAuditLoad();
+        const auditItems = load.items;
+        const auditFleet = load.fleet;
+        if (auditItems.length === 0) {
             showToast('Vui lòng nhập ít nhất 1 mã cuộn vải trong bảng kiểm tra!', true);
             return;
         }
@@ -3270,9 +3350,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const supNote = (document.getElementById('auditSupplierNote')?.value || '').trim();
         const auditPayload = document.getElementById('auditEnforcePayload')?.checked !== false;
         const selectedAlgo = document.querySelector('input[name="algorithm"]:checked')?.value || 'best-balance';
-
-        // Keep Export cargo cards untouched so Export & Supplier Audit remain independent tools
-        const auditFleet = Array(contCount).fill(contType);
 
         // 1. Capacity under Supplier's claimed loading method (e.g. squareX = no stagger, or crosswise)
         const methodRes = simulation.packMultiContainers(auditItems, selectedAlgo, auditFleet, {
@@ -3293,27 +3370,30 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         const maxCap = maxRes.totalPlaced;
 
-        // 3. Optimal AI TNG Benchmark (2% L/W shrink margin + optimal hex nesting + crosswise door fill) — displayed in 3D canvas
-        const practRes = simulation.packMultiContainers(auditItems, selectedAlgo, auditFleet, {
-            marginL: 2, marginW: 2, marginH: 0,
-            enforceDoorClearance: isDoorClearanceEnforced(),
-            enforcePayload: auditPayload,
-            fabricMode: 'auto'
-        });
+        // 3. When the supplier claims more than the physical max and Ø was estimated from CBM:
+        // check whether the diameter derived from weight + density makes the claim possible
+        const curEstMode = auditDiamEstMode?.value || 'manual';
+        let weightFeasibleMax = 0;
+        if (supQty > maxCap && (curEstMode === 'box-cbm' || curEstMode === 'cyl-cbm')) {
+            const trList = auditFabricSkuBody ? Array.from(auditFabricSkuBody.querySelectorAll('tr')) : [];
+            const wtItems = auditItems.map((it, idx) => {
+                const rowRho = parseFloat(trList[idx]?.dataset?.estDensity) || getAuditDensityKgM3();
+                const dEst = computeEstimatedDiamCm(it.lCm, 0, it.weight, 'weight', rowRho);
+                const dUse = (dEst && dEst > 5 && dEst < it.wCm) ? dEst : it.wCm;
+                return { ...it, wCm: dUse, hCm: dUse, width: dUse, height: dUse };
+            });
+            weightFeasibleMax = simulation.packMultiContainers(wtItems, selectedAlgo, auditFleet, {
+                marginL: 0, marginW: 0, marginH: 0,
+                enforceDoorClearance: isDoorClearanceEnforced(),
+                enforcePayload: auditPayload,
+                fabricMode: 'auto'
+            }).totalPlaced;
+        }
+
+        // 4. Optimal AI TNG Benchmark. Packed last, because the last packing is what the 3D view and the report show
+        const practRes = drawAuditLoad(load);
         const practicalCap = practRes.totalPlaced;
         const practicalUtil = practRes.containers[0]?.utilization || '0.0';
-
-        // Sync main simulator UI to show the optimal audited fleet
-        activeContainers = auditFleet.slice();
-        fleetMode = 'auto'; // the planner derives its own containers again on its next change
-        selectedEquipment = contType;
-        const eqInfo = equipmentData[contType];
-        if (eqInfo) {
-            if (simEquipmentLabel) simEquipmentLabel.textContent = activeContainers.length > 1 ? `${eqInfo.label} (Cont 1)` : eqInfo.label;
-            if (hudContainerTitle) hudContainerTitle.textContent = `Container 1 (${eqInfo.label.split(' ')[0]})`;
-        }
-        renderContainerTabs(practRes);
-        updateUIWithSimulationResult(practRes.activeContainerStats || practRes);
 
         // Capture live 3D Door View snapshot
         const doorImg = simulation.captureDoorSnapshot(0);
@@ -3330,28 +3410,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const diffPract = practicalCap - supQty;
         const methodGap = practicalCap - methodCap;
         const ratioPct = practicalCap > 0 ? ((supQty / practicalCap) * 100).toFixed(1) : '100.0';
-        const curEstMode = auditDiamEstMode?.value || 'manual';
 
         if (supQty > maxCap) {
-            // Check if Ø was estimated from CBM and whether Weight+Density confirms physical feasibility
-            let weightFeasibleMax = 0;
-            if (curEstMode === 'box-cbm' || curEstMode === 'cyl-cbm') {
-                const trList = auditFabricSkuBody ? Array.from(auditFabricSkuBody.querySelectorAll('tr')) : [];
-                const wtItems = auditItems.map((it, idx) => {
-                    const rowRho = parseFloat(trList[idx]?.dataset?.estDensity) || getAuditDensityKgM3();
-                    const dEst = computeEstimatedDiamCm(it.lCm, 0, it.weight, 'weight', rowRho);
-                    const dUse = (dEst && dEst > 5 && dEst < it.wCm) ? dEst : it.wCm;
-                    return { ...it, wCm: dUse, hCm: dUse, width: dUse, height: dUse };
-                });
-                const wtMaxRes = simulation.packMultiContainers(wtItems, selectedAlgo, auditFleet, {
-                    marginL: 0, marginW: 0, marginH: 0,
-                    enforceDoorClearance: isDoorClearanceEnforced(),
-                    enforcePayload: auditPayload,
-                    fabricMode: 'auto'
-                });
-                weightFeasibleMax = wtMaxRes.totalPlaced;
-            }
-
             if (weightFeasibleMax >= supQty) {
                 status = 'ok';
                 pillText = '🟢 ĐẠT CHUẨN (Ø THỰC NHỎ HƠN CBM KHAI BÁO)';
@@ -3408,6 +3468,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!lastAuditReport) runSupplierAudit();
             if (!lastAuditReport || !loadingPlanModal || !loadingPlanPrintSheet) return;
 
+            cachedReportContainers = [];
+            showPlanSheetInputs(false);
             const r = lastAuditReport;
             const todayStr = new Date().toLocaleDateString('vi-VN');
             const c0 = r.reportContainers[0] || {};
@@ -3544,7 +3606,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnExportExcel) {
         btnExportExcel.addEventListener('click', () => {
             if (typeof XLSX === 'undefined') return;
-            const cargoItems = getCargoData(true);
+            const cargoItems = simTool === 'audit' && auditLoad ? auditLoad.items : getCargoData(true);
             const exportRows = cargoItems.map((item, idx) => {
                 const w = item.width;
                 const l = item.length;
