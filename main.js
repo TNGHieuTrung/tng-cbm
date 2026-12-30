@@ -2,6 +2,7 @@
 document.addEventListener('DOMContentLoaded', () => {
 
     let liveSimTimeout = null;
+    let bestFitTimeout = null;
     let toastTimer = null;
 
     function showToast(message, isError = false) {
@@ -33,6 +34,13 @@ document.addEventListener('DOMContentLoaded', () => {
         toastTimer = setTimeout(() => {
             toast.style.opacity = '0';
         }, 4000);
+    }
+
+    // Names, notes and stops come from the user or from Excel: escape them wherever they are written into HTML
+    function escapeHtml(text) {
+        return String(text ?? '').replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
     }
 
     // 1. Initialize 3D Hero and Simulation
@@ -197,6 +205,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let activeContainers = ['20dc'];
     let lastSmartFleetPlans = [];
+    // Who chose activeContainers: 'single' (one container), 'auto' (split button), 'picked' (a suggested fleet was
+    // clicked) or 'manual' (the user added / removed containers). Only 'manual' fleets survive a cargo change as they are.
+    let fleetMode = 'single';
     window.simulation = simulation;
 
     function selectEquipment(eqKey, isManual = false) {
@@ -210,6 +221,7 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedEquipment = eqKey;
         if (activeContainers.length <= 1) {
             activeContainers = [eqKey];
+            if (isManual) fleetMode = 'single';
         }
 
         eqButtons.forEach(b => {
@@ -248,6 +260,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (autoFitToggle) {
         autoFitToggle.addEventListener('change', () => {
+            if (!autoFitToggle.checked && activeContainers.length <= 1) fleetMode = 'single';
             evaluateBestFitAndSync();
         });
     }
@@ -260,7 +273,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (enforceDoorClearanceToggle) {
         enforceDoorClearanceToggle.addEventListener('change', () => {
-            triggerLiveSimulation();
+            evaluateBestFitAndSync();
         });
     }
 
@@ -268,7 +281,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (slider) {
             slider.addEventListener('input', () => {
                 updateEffectiveDimsUI();
-                triggerLiveSimulation();
+                evaluateBestFitAndSync();
             });
         }
     });
@@ -281,7 +294,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (marginHSlider) marginHSlider.value = val;
             if (marginCustomInput) marginCustomInput.value = val;
             updateEffectiveDimsUI();
-            triggerLiveSimulation();
+            evaluateBestFitAndSync();
         });
     });
 
@@ -294,7 +307,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (marginWSlider) marginWSlider.value = v;
             if (marginHSlider) marginHSlider.value = v;
             updateEffectiveDimsUI();
-            triggerLiveSimulation();
+            evaluateBestFitAndSync();
         });
     }
 
@@ -397,7 +410,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const hCm = toCm(card.querySelector('.cargo-height')?.value, newUnit);
             const qty = parseInt(card.querySelector('.cargo-qty')?.value) || 0;
             const cVolSpan = card.querySelector('[id^="totalVol"]');
-            if (cVolSpan) cVolSpan.textContent = ((wCm * lCm * hCm * qty) / 1000000).toFixed(3);
+            const type = card.querySelector('input[type="radio"]:checked')?.value || 'box';
+            if (cVolSpan) cVolSpan.textContent = (cargoUnitCbm(lCm, wCm, hCm, type) * qty).toFixed(3);
         });
 
         if (dimUnitSwitcher) {
@@ -440,10 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const typeVal = card.querySelector('input[type="radio"]:checked')?.value || 'box';
             const totalWt = (weight * qty).toLocaleString('en-US', { maximumFractionDigits: 1 });
-            const rawVol = (typeVal === 'fabric')
-                ? (Math.PI * Math.pow(Math.max(w, h) / 2, 2) * l * qty) / 1000000
-                : (w * l * h * qty) / 1000000;
-            const totalVol = rawVol.toFixed(3);
+            const totalVol = (cargoUnitCbm(l, w, h, typeVal) * qty).toFixed(3);
 
             if (totalWeightSpan) totalWeightSpan.textContent = totalWt;
             if (totalVolSpan) totalVolSpan.textContent = totalVol;
@@ -616,7 +627,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const weight = isNaN(rawWt) ? 0 : Math.max(0, rawWt);
 
             totalItems += qty;
-            totalVolume += (w * l * h * qty) / 1000000;
+            const type = card.querySelector('input[type="radio"]:checked')?.value || 'box';
+            totalVolume += cargoUnitCbm(l, w, h, type) * qty;
             totalWeight += weight * qty;
         });
 
@@ -726,10 +738,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const cardId = card.getAttribute('data-cargo-id');
             const includeChecked = card.querySelector('.cargo-include')?.checked !== false;
             const name = card.querySelector('.cargo-name')?.value || `Hàng hóa ${idx + 1}`;
-            const w = parseFloat(card.querySelector('.cargo-width')?.value) || 50;
-            const l = parseFloat(card.querySelector('.cargo-length')?.value) || 60;
-            const h = parseFloat(card.querySelector('.cargo-height')?.value) || 40;
-            const qty = parseInt(card.querySelector('.cargo-qty')?.value) || 1;
+            const w = card.querySelector('.cargo-width')?.value ?? '';
+            const l = card.querySelector('.cargo-length')?.value ?? '';
+            const h = card.querySelector('.cargo-height')?.value ?? '';
+            const qtyText = card.querySelector('.cargo-qty')?.value ?? '';
+            const qty = Math.max(0, parseInt(qtyText) || 0);
+            const type = card.querySelector('input[type="radio"]:checked')?.value || 'box';
             const rawWt = parseFloat(card.querySelector('.cargo-weight')?.value);
             const wt = isNaN(rawWt) ? 0 : Math.max(0, rawWt);
             const color = card.querySelector('.color-picker')?.value || '#dc2626';
@@ -740,7 +754,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const currentStop = card.dataset.stop || 'Stop 1';
 
             const totalWt = (wt * qty).toLocaleString('en-US', { maximumFractionDigits: 1 });
-            const totalCbm = ((toCm(w, currentDimUnit) * toCm(l, currentDimUnit) * toCm(h, currentDimUnit) * qty) / 1000000).toFixed(3);
+            const totalCbm = (cargoUnitCbm(toCm(l), toCm(w), toCm(h), type) * qty).toFixed(3);
 
             const tr = document.createElement('tr');
             tr.setAttribute('data-card-id', cardId);
@@ -749,11 +763,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 <td style="text-align:center;"><input type="checkbox" class="tbl-include" ${includeChecked ? 'checked' : ''} title="Tính mã này vào lần xếp"></td>
                 <td>${idx + 1}</td>
                 <td><input type="color" class="tbl-color" value="${color}"></td>
-                <td><input type="text" class="tbl-name" value="${name}"></td>
+                <td><input type="text" class="tbl-name" value="${escapeHtml(name)}"></td>
                 <td><input type="number" class="tbl-length" value="${l}" min="1" step="any"></td>
                 <td><input type="number" class="tbl-width" value="${w}" min="1" step="any"></td>
                 <td><input type="number" class="tbl-height" value="${h}" min="1" step="any"></td>
-                <td><input type="number" class="tbl-qty" value="${qty}" min="1"></td>
+                <td><input type="number" class="tbl-qty" value="${qtyText}" min="1"></td>
                 <td><input type="number" class="tbl-weight" value="${wt}" min="0" step="0.1"></td>
                 <td class="tbl-tot-wt">${totalWt}</td>
                 <td class="tbl-tot-cbm">${totalCbm}</td>
@@ -842,6 +856,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 const inp = tr.querySelector(sel);
                 if (!inp) return;
                 inp.addEventListener('input', () => {
+                    const type = card.querySelector('input[type="radio"]:checked')?.value || 'box';
+                    if (type === 'fabric' && sel === '.tbl-width') {
+                        // One diameter, two fields: keep both in step as the card view does
+                        tr.querySelector('.tbl-height').value = inp.value;
+                        const cHeight = card.querySelector('.cargo-height');
+                        if (cHeight) cHeight.value = inp.value;
+                    }
                     const cInp = card.querySelector(cardSel);
                     if (cInp) {
                         if (isCheck) {
@@ -859,7 +880,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const wtVal = parseFloat(tr.querySelector('.tbl-weight').value) || 0;
 
                     tr.querySelector('.tbl-tot-wt').textContent = (wtVal * qVal).toLocaleString('en-US', { maximumFractionDigits: 1 });
-                    tr.querySelector('.tbl-tot-cbm').textContent = ((wVal * lVal * hVal * qVal) / 1000000).toFixed(3);
+                    tr.querySelector('.tbl-tot-cbm').textContent = (cargoUnitCbm(lVal, wVal, hVal, type) * qVal).toFixed(3);
 
                     // Update card's displayed values
                     const cWtSpan = card.querySelector('[id^="totalWeight"]');
@@ -969,10 +990,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!includeExcluded && !included) return;
 
             const name = card.querySelector('.cargo-name')?.value || 'Hàng hóa';
-            const width = toCm(card.querySelector('.cargo-width')?.value, currentDimUnit) || 50;
-            const length = toCm(card.querySelector('.cargo-length')?.value, currentDimUnit) || 60;
-            const height = toCm(card.querySelector('.cargo-height')?.value, currentDimUnit) || 40;
-            const qty = parseInt(card.querySelector('.cargo-qty')?.value) || 1;
+            // Empty or invalid fields stay 0: they are reported, never replaced by default values
+            const width = toCm(card.querySelector('.cargo-width')?.value, currentDimUnit);
+            const length = toCm(card.querySelector('.cargo-length')?.value, currentDimUnit);
+            const height = toCm(card.querySelector('.cargo-height')?.value, currentDimUnit);
+            const qty = Math.max(0, parseInt(card.querySelector('.cargo-qty')?.value) || 0);
             const rawWt = parseFloat(card.querySelector('.cargo-weight')?.value);
             const weight = isNaN(rawWt) ? 0 : Math.max(0, rawWt);
             const color = card.querySelector('.color-picker')?.value || '#dc2626';
@@ -1006,94 +1028,144 @@ document.addEventListener('DOMContentLoaded', () => {
         return items;
     }
 
-    // 6. Intelligent Best Fit Recommendation Algorithm
-    function evaluateBestFit(cargoItems, enforcePayload = isPayloadEnforced()) {
-        let totalVol = 0;
-        let totalWt = 0;
-        let maxL = 0, maxW = 0, maxH = 0;
+    const hasAllSizes = (it) => it.length > 0 && it.width > 0 && it.height > 0;
 
-        cargoItems.forEach(item => {
-            const l_m = (item.length || 0) / 100;
-            const w_m = (item.width || 0) / 100;
-            const h_m = (item.height || 0) / 100;
-            const q = item.qty || 1;
-
-            totalVol += (l_m * w_m * h_m * q);
-            totalWt += (item.weight || 0) * q;
-
-            if (l_m > maxL) maxL = l_m;
-            if (w_m > maxW) maxW = w_m;
-            if (h_m > maxH) maxH = h_m;
-        });
-
-        let recommended = '20dc';
-        let isOversized = false;
-        let msg = '';
-        let numContainers = 1;
-
-        const lang = document.documentElement.lang;
-
-        // Constraint Evaluation
-        if (maxL > 5.89 || maxW > 2.35 || totalVol > 28.5 || (enforcePayload && totalWt > 28200) || maxH > 2.38) {
-            // Cannot fit in 20DC
-            if (totalVol <= 59.0 && (!enforcePayload || totalWt <= 26680) && maxH <= 2.38 && maxL <= 12.03) {
-                recommended = '40dc';
-                msg = lang === 'vi'
-                    ? `Đề xuất tối ưu: <span class="fit-highlight">40' Dry Container (40DC)</span> — Thể tích hàng (${totalVol.toFixed(1)} m³) vượt quá cont 20ft (33.2 m³). Vừa vặn 100% trong cont 40DC!`
-                    : `Optimal Recommendation: <span class="fit-highlight">40' Dry Container (40DC)</span> — Cargo volume (${totalVol.toFixed(1)} m³) exceeds 20ft container (33.2 m³). Fits 100% in 40DC!`;
-            } else if (totalVol <= 68.5 && (!enforcePayload || totalWt <= 26460) && maxL <= 12.03) {
-                recommended = '40hc';
-                msg = lang === 'vi'
-                    ? `Đề xuất tối ưu: <span class="fit-highlight">40' High Cube (40HC)</span> — Chiều cao kiện hàng (${(maxH*100).toFixed(0)}cm) hoặc thể tích (${totalVol.toFixed(1)} m³) phù hợp nhất với cont 40' cao!`
-                    : `Optimal Recommendation: <span class="fit-highlight">40' High Cube (40HC)</span> — Cargo height (${(maxH*100).toFixed(0)}cm) or volume (${totalVol.toFixed(1)} m³) is ideal for 40' High Cube!`;
-            } else if (totalVol <= 76.5 && (!enforcePayload || totalWt <= 27800) && maxL <= 13.55) {
-                recommended = '45hc';
-                msg = lang === 'vi'
-                    ? `Đề xuất tối ưu: <span class="fit-highlight">Container 45' High Cube (45HC)</span> — Khối tích lớn (${totalVol.toFixed(1)} m³, dài ${maxL.toFixed(2)}m), vừa vặn 100% trong cont 45ft!`
-                    : `Optimal Recommendation: <span class="fit-highlight">45' High Cube Container (45HC)</span> — High cargo volume (${totalVol.toFixed(1)} m³, length ${maxL.toFixed(2)}m), fits 100% in 45HC!`;
-            } else {
-                // Multi-container requirement
-                const wtContainers = enforcePayload ? (totalWt / 26000) : 0;
-                numContainers = Math.max(2, Math.ceil(Math.max(totalVol / 65, wtContainers)));
-                recommended = '40hc';
-                isOversized = true;
-                const reasonNote = (enforcePayload && totalWt > 27800 && totalVol <= 76.5)
-                    ? (lang === 'vi' ? ' (vượt giới hạn tải trọng)' : ' (exceeds payload limit)')
-                    : '';
-                msg = lang === 'vi'
-                    ? `⚠️ Cảnh báo vượt tải: Lô hàng lớn (${totalVol.toFixed(1)} m³, ${totalWt.toLocaleString()} kg)${reasonNote} vượt quá 1 container! Cần <span class="fit-highlight">${numContainers} container 40HC</span> để xếp hết.`
-                    : `⚠️ Over-capacity Alert: Large shipment (${totalVol.toFixed(1)} m³, ${totalWt.toLocaleString()} kg)${reasonNote} exceeds 1 container! Requires <span class="fit-highlight">${numContainers}x 40HC containers</span>.`;
-            }
-        } else {
-            // Perfectly fits in 20DC
-            recommended = '20dc';
-            const utilEst = ((totalVol / 33.2) * 100).toFixed(1);
-            msg = lang === 'vi'
-                ? `Đề xuất tối ưu: <span class="fit-highlight">20' Dry Container (20DC)</span> — Vừa vặn 100% trong 1 cont 20ft (Lấp đầy: ~${utilEst}%, ${totalWt.toLocaleString()}/28,200 kg).`
-                : `Optimal Recommendation: <span class="fit-highlight">20' Dry Container (20DC)</span> — Fits 100% in 1x 20ft container (Fill: ~${utilEst}%, ${totalWt.toLocaleString()}/28,200 kg).`;
-        }
-
-        return { recommended, isOversized, msg, numContainers, totalVol, totalWt };
+    // Only complete lines go to the packing engine
+    function getLoadableCargo() {
+        return getCargoData().filter(it => it.qty > 0 && hasAllSizes(it));
     }
 
+    // Volume of one unit in m³, the same way the 3D engine measures it (fabric rolls are cylinders)
+    function cargoUnitCbm(lCm, wCm, hCm, type) {
+        return (type === 'fabric' ? Math.PI * Math.pow(Math.max(wCm, hCm) / 2, 2) * lCm : lCm * wCm * hCm) / 1000000;
+    }
+
+    // 6. Best Fit Recommendation: a container is only recommended after the whole lot has really been packed into it
+    const STANDARD_CONTAINERS = ['20dc', '40dc', '40hc', '45hc'];
+
+    const getSelectedAlgorithm = () => document.querySelector('input[name="algorithm"]:checked')?.value || 'best-balance';
+
+    function evaluateBestFit(cargoItems, algorithm = getSelectedAlgorithm(), options = getPackingOptions()) {
+        const isVi = document.documentElement.lang === 'vi';
+        const fmt = (n) => Math.round(n).toLocaleString(isVi ? 'vi-VN' : 'en-US');
+        const highlight = (text) => `<span class="fit-highlight">${text}</span>`;
+        const keepCurrent = (msg) => ({ recommended: selectedEquipment, needsAttention: false, msg, numContainers: 1 });
+
+        if (!simulation) {
+            return keepCurrent(isVi
+                ? 'Chưa tải được bộ mô phỏng 3D nên chưa thể đề xuất container.'
+                : 'The 3D engine is not loaded, so no container can be recommended yet.');
+        }
+
+        const items = cargoItems.filter(it => it.qty > 0 && hasAllSizes(it));
+        const incomplete = cargoItems.filter(it => it.qty > 0 && !hasAllSizes(it));
+        let misfitMsg = '';
+        if (incomplete.length > 0) {
+            const names = highlight(incomplete.slice(0, 3).map(it => escapeHtml(it.name)).join('; ') + (incomplete.length > 3 ? '…' : ''));
+            misfitMsg = isVi
+                ? `✏️ Chưa nhập đủ Dài/Rộng/Cao nên chưa xếp: ${names}. `
+                : `✏️ Length/width/height missing, not loaded yet: ${names}. `;
+        }
+        if (items.length === 0) {
+            const empty = keepCurrent(misfitMsg || (isVi ? 'Chưa có hàng hóa nào để xếp (kiểm tra số lượng và mã đang chọn).' : 'There is no cargo to load (check quantities and selected items).'));
+            return { ...empty, needsAttention: incomplete.length > 0 };
+        }
+
+        // 1. Which container types can take at least one carton of each SKU (size, doorway, payload)?
+        const typesPerSku = items.map(it => STANDARD_CONTAINERS.filter(type =>
+            simulation.tryFitOneContainer([{ ...it, qty: 1 }], algorithm, type, options).unplaced === 0));
+        const misfits = items.filter((_, i) => typesPerSku[i].length === 0);
+        const loadable = items.filter((_, i) => typesPerSku[i].length > 0);
+        const commonTypes = STANDARD_CONTAINERS.filter(type => typesPerSku.every(t => t.length === 0 || t.includes(type)));
+
+        if (misfits.length > 0) {
+            const names = misfits.slice(0, 3)
+                .map(it => `${escapeHtml(it.name)} (${[it.length, it.width, it.height].map(v => parseFloat(v.toFixed(1))).join('×')} cm, ${fmt(it.weight)} kg)`)
+                .join('; ') + (misfits.length > 3 ? '…' : '');
+            misfitMsg += isVi
+                ? `⛔ Không xếp được vào cont tiêu chuẩn nào với thiết lập hiện tại (quá khổ, không lọt cửa hoặc quá nặng): ${highlight(names)}. `
+                : `⛔ Does not fit any standard container with the current settings (oversized, blocked by the doorway or too heavy): ${highlight(names)}. `;
+            if (loadable.length === 0) {
+                return { recommended: selectedEquipment, needsAttention: true, msg: misfitMsg, numContainers: 1 };
+            }
+            misfitMsg += isVi ? 'Phần còn lại: ' : 'Remaining cargo: ';
+        }
+
+        const totalWt = loadable.reduce((acc, it) => acc + (it.weight || 0) * it.qty, 0);
+        const totalVol = loadable.reduce((acc, it) => acc + simulation.itemUnitVolume(it) * it.qty, 0);
+        const payloadOf = (type) => simulation.containerSpecs[type].payload;
+        const overloadNote = (type, count) => {
+            const limit = payloadOf(type) * count;
+            if (totalWt <= limit) return '';
+            const pct = Math.round((totalWt / limit) * 100);
+            return isVi
+                ? ` <strong style="color:#dc2626;">⚠️ QUÁ TẢI: ${fmt(totalWt)} / ${fmt(limit)} kg (${pct}%). Bật “Giới hạn tải trọng” để chia hàng theo tải.</strong>`
+                : ` <strong style="color:#dc2626;">⚠️ OVERLOADED: ${fmt(totalWt)} / ${fmt(limit)} kg (${pct}%). Turn on the payload limit to split by weight.</strong>`;
+        };
+
+        // 2. Smallest single container that really takes everything
+        for (const type of commonTypes) {
+            const spec = simulation.containerSpecs[type];
+            if (totalVol > spec.l * spec.w * spec.h) continue;
+            if (options.enforcePayload && totalWt > spec.payload) continue;
+            const stats = simulation.tryFitOneContainer(loadable, algorithm, type, options);
+            if (stats.unplaced > 0) continue;
+
+            const overload = overloadNote(type, 1);
+            const label = highlight(equipmentData[type].label);
+            return {
+                recommended: type,
+                needsAttention: misfitMsg !== '' || overload !== '',
+                numContainers: 1,
+                msg: misfitMsg + (isVi
+                    ? `Đề xuất: ${label} — đã xếp thử vừa đủ ${fmt(stats.placed)} kiện, lấp đầy ${stats.utilization}%, nặng ${fmt(totalWt)} / ${fmt(spec.payload)} kg.`
+                    : `Recommended: ${label} — trial packing placed all ${fmt(stats.placed)} units, ${stats.utilization}% full, ${fmt(totalWt)} / ${fmt(spec.payload)} kg.`) + overload
+            };
+        }
+
+        // 3. More than one container: count them by packing, not by dividing volumes
+        const byWeight = options.enforcePayload && totalWt > Math.max(...STANDARD_CONTAINERS.map(payloadOf));
+        const countOf = (type) => Math.max(2, simulation.computeOptimalContainerCount(loadable, algorithm, type, options));
+        let baseType = ['40hc', '45hc', '20dc', '40dc'].find(type => commonTypes.includes(type)) || '40hc';
+        let numContainers = countOf(baseType);
+        if (byWeight && baseType !== '20dc' && commonTypes.includes('20dc')) {
+            // Limited by weight, not space: the same number of 20DC does the job with smaller containers
+            const count20 = countOf('20dc');
+            if (count20 <= numContainers) {
+                baseType = '20dc';
+                numContainers = count20;
+            }
+        }
+        const need = highlight(`${numContainers} × ${equipmentData[baseType].label}`);
+        return {
+            recommended: baseType,
+            needsAttention: true,
+            numContainers,
+            msg: misfitMsg + (isVi
+                ? `⚠️ Lô hàng (${totalVol.toFixed(1)} m³, ${fmt(totalWt)} kg) không xếp vừa 1 container${byWeight ? ' vì vượt tải trọng' : ''}. Cần ${need}.`
+                : `⚠️ This lot (${totalVol.toFixed(1)} m³, ${fmt(totalWt)} kg) does not fit one container${byWeight ? ' because of its weight' : ''}. It needs ${need}.`)
+                + overloadNote(baseType, numContainers)
+        };
+    }
+
+    // Trial packing is heavier than a volume estimate, so wait until typing pauses
     function evaluateBestFitAndSync() {
-        const cargoItems = getCargoData();
-        const bestInfo = evaluateBestFit(cargoItems, isPayloadEnforced());
+        clearTimeout(bestFitTimeout);
+        bestFitTimeout = setTimeout(applyBestFit, 150);
+    }
+
+    function applyBestFit() {
+        const bestInfo = evaluateBestFit(getCargoData());
 
         // Update Banner UI
         if (bestFitBanner && bestFitMsg) {
             bestFitMsg.innerHTML = bestInfo.msg;
-            if (bestInfo.isOversized) {
-                bestFitBanner.classList.add('warning');
-                if (btnAutoSplitBanner) {
-                    btnAutoSplitBanner.style.display = 'inline-block';
-                    btnAutoSplitBanner.textContent = document.documentElement.lang === 'vi'
-                        ? `⚡ Phân bổ ${bestInfo.numContainers} Cont`
-                        : `⚡ Auto Split ${bestInfo.numContainers} Conts`;
-                }
-            } else {
-                bestFitBanner.classList.remove('warning');
-                if (btnAutoSplitBanner) btnAutoSplitBanner.style.display = 'none';
+            bestFitBanner.classList.toggle('warning', bestInfo.needsAttention);
+            if (btnAutoSplitBanner) {
+                btnAutoSplitBanner.style.display = bestInfo.numContainers > 1 ? 'inline-block' : 'none';
+                btnAutoSplitBanner.textContent = document.documentElement.lang === 'vi'
+                    ? `⚡ Phân bổ ${bestInfo.numContainers} Cont`
+                    : `⚡ Auto Split ${bestInfo.numContainers} Conts`;
             }
         }
 
@@ -1107,36 +1179,70 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // If Auto-Fit is enabled, automatically switch container equipment
-        if (autoFitToggle && autoFitToggle.checked) {
-            if (selectedEquipment !== bestInfo.recommended) {
-                selectEquipment(bestInfo.recommended, false);
-                return; // selectEquipment will triggerLiveSimulation
-            }
+        const fleetCollapsed = updateFleetForCargo(bestInfo);
+
+        // Single container: follow the recommendation when Auto-Fit is on, or when a former fleet is no longer needed
+        const isAutoFit = !!(autoFitToggle && autoFitToggle.checked);
+        const differs = selectedEquipment !== bestInfo.recommended || activeContainers[0] !== bestInfo.recommended;
+        if (activeContainers.length <= 1 && (fleetCollapsed || (isAutoFit && differs))) {
+            selectEquipment(bestInfo.recommended, false);
+            return; // selectEquipment will triggerLiveSimulation
         }
 
-        triggerLiveSimulation();
+        runLiveSimulation();
+    }
+
+    // Suggested fleets were verified for the previous cargo and settings, so they are recalculated or dropped here.
+    // Returns true when a planned fleet has shrunk back to one container.
+    function updateFleetForCargo(bestInfo) {
+        lastSmartFleetPlans = [];
+        if (!simulation || (fleetMode !== 'auto' && fleetMode !== 'picked')) return false;
+        const cargoItems = getLoadableCargo();
+        if (cargoItems.length === 0) return false; // e.g. a quantity being retyped
+
+        if (bestInfo.numContainers <= 1) {
+            // Mode stays 'auto': the fleet grows again by itself when the cargo does
+            const collapsed = activeContainers.length > 1 || selectedEquipment !== bestInfo.recommended;
+            fleetMode = 'auto';
+            activeContainers = [bestInfo.recommended];
+            return collapsed;
+        }
+
+        const activeKey = activeContainers.join(',');
+        lastSmartFleetPlans = simulation.computeOptimalMixedFleet(cargoItems, getSelectedAlgorithm(), getPackingOptions());
+        const stillValid = fleetMode === 'picked' && lastSmartFleetPlans.some(plan => plan.fleet.join(',') === activeKey);
+        if (!stillValid) {
+            fleetMode = 'auto';
+            activeContainers = lastSmartFleetPlans.length > 0
+                ? lastSmartFleetPlans[0].fleet.slice()
+                : Array(bestInfo.numContainers).fill(bestInfo.recommended);
+            selectedEquipment = activeContainers[0];
+        }
+        return false;
     }
 
     function triggerLiveSimulation() {
-        if (!simulation) return;
         clearTimeout(liveSimTimeout);
-        liveSimTimeout = setTimeout(() => {
-            const cargoItems = getCargoData();
-            const selectedAlgo = document.querySelector('input[name="algorithm"]:checked')?.value || 'best-balance';
-            if (!activeContainers || activeContainers.length === 0) {
-                activeContainers = [selectedEquipment || '20dc'];
-            }
-            const result = simulation.packCargo(cargoItems, selectedAlgo, activeContainers, getPackingOptions());
-            renderContainerTabs(result);
-            renderSmartFleetPills();
-            const firstEq = activeContainers[0] || selectedEquipment || '20dc';
-            const data = equipmentData[firstEq] || equipmentData['40hc'];
-            const hudContainerTitle = document.getElementById('hudContainerTitle');
-            if (hudContainerTitle) hudContainerTitle.textContent = `Container 1 (${data.label.split(' ')[0]})`;
-            if (simEquipmentLabel) simEquipmentLabel.textContent = activeContainers.length > 1 ? `${data.label} (Cont 1)` : data.label;
-            updateUIWithSimulationResult(result.activeContainerStats || result);
-        }, 150);
+        liveSimTimeout = setTimeout(runLiveSimulation, 150);
+    }
+
+    function runLiveSimulation() {
+        clearTimeout(liveSimTimeout);
+        if (!simulation) return;
+        const cargoItems = getLoadableCargo();
+        const selectedAlgo = getSelectedAlgorithm();
+        if (!activeContainers || activeContainers.length === 0) {
+            activeContainers = [selectedEquipment || '20dc'];
+        }
+        const result = simulation.packCargo(cargoItems, selectedAlgo, activeContainers, getPackingOptions());
+        renderContainerTabs(result);
+        renderSmartFleetPills();
+        const firstEq = activeContainers[0] || selectedEquipment || '20dc';
+        const data = equipmentData[firstEq] || equipmentData['40hc'];
+        const hudContainerTitle = document.getElementById('hudContainerTitle');
+        if (hudContainerTitle) hudContainerTitle.textContent = `Container 1 (${data.label.split(' ')[0]})`;
+        if (simEquipmentLabel) simEquipmentLabel.textContent = activeContainers.length > 1 ? `${data.label} (Cont 1)` : data.label;
+        updateUIWithSimulationResult(result.activeContainerStats || result);
     }
 
     function renderSmartFleetPills() {
@@ -1162,6 +1268,7 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
             btn.addEventListener('click', () => {
                 activeContainers = plan.fleet.slice();
+                fleetMode = 'picked';
                 if (activeContainers.length > 0) {
                     selectedEquipment = activeContainers[0];
                 }
@@ -1189,6 +1296,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const contStats = (simResult && simResult.containers && simResult.containers[idx]) || null;
             const util = contStats ? contStats.utilization : '0.0';
             const isActive = idx === (simulation ? simulation.activeContainerIdx : 0);
+            const overloadMark = isOverloaded(contStats)
+                ? `<span title="Quá tải: ${contStats.weight} / ${contStats.maxPayload} kg">⚠️</span>`
+                : '';
 
             const btn = document.createElement('button');
             btn.className = `cont-tab-btn ${isActive ? 'active' : ''}`;
@@ -1196,6 +1306,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.innerHTML = `
                 <span><i class="fas fa-box"></i> Cont ${idx + 1} (${eqKey.toUpperCase()})</span>
                 <span class="cont-tab-badge">${util}%</span>
+                ${overloadMark}
                 ${activeContainers.length > 1 ? `<i class="fas fa-times-circle cont-tab-del" data-del-index="${idx}" title="Xóa Container này"></i>` : ''}
             `;
 
@@ -1205,6 +1316,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     const delIdx = parseInt(e.target.getAttribute('data-del-index'));
                     if (activeContainers.length > 1) {
                         activeContainers.splice(delIdx, 1);
+                        fleetMode = activeContainers.length > 1 ? 'manual' : 'single';
+                        selectedEquipment = activeContainers[0];
                         triggerLiveSimulation();
                     }
                     return;
@@ -1227,11 +1340,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function handleAutoSplit() {
-        const cargoItems = getCargoData();
-        if (!cargoItems || cargoItems.length === 0) {
-            showToast('Vui lòng chọn ít nhất 1 mã hàng để phân bổ container!', true);
+        const cargoItems = getLoadableCargo();
+        if (cargoItems.length === 0) {
+            showToast('Vui lòng chọn ít nhất 1 mã hàng có đủ kích thước và số lượng để phân bổ container!', true);
             return;
         }
+        fleetMode = 'auto';
         const selectedAlgo = document.querySelector('input[name="algorithm"]:checked')?.value || 'best-balance';
         const opts = getPackingOptions();
 
@@ -1249,8 +1363,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } else {
             const eqType = selectedEquipment || '40hc';
-            const needed = Math.max(2, evaluateBestFit(cargoItems, isPayloadEnforced()).numContainers || 2);
-            activeContainers = Array(Math.max(1, needed)).fill(eqType);
+            const needed = Math.max(2, evaluateBestFit(cargoItems).numContainers);
+            activeContainers = Array(needed).fill(eqType);
         }
 
         triggerLiveSimulation();
@@ -1265,12 +1379,24 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnAddCont) {
         btnAddCont.addEventListener('click', () => {
             activeContainers.push(selectedEquipment || '40hc');
+            fleetMode = 'manual';
             triggerLiveSimulation();
         });
     }
 
+    // Payload is checked for every container, whether or not the payload limit is switched on
+    const isOverloaded = (stats) => !!stats && parseFloat(stats.weight) > stats.maxPayload + 0.05;
+
+    function getOverloadedContainerNumbers() {
+        return (simulation?.multiContainerData || [])
+            .map((c, idx) => (isOverloaded(c.stats) ? idx + 1 : 0))
+            .filter(n => n > 0);
+    }
+
     function updateUIWithSimulationResult(result) {
         if (!result) return;
+        const overloaded = isOverloaded(result);
+        const overloadedConts = getOverloadedContainerNumbers();
 
         // HUD Elements
         const hudPlaced = document.getElementById('hudPlaced');
@@ -1293,7 +1419,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 : `${result.placed} / ${fleetReq}`;
         }
         if (hudVol) hudVol.textContent = `${result.volume} m³ / ${result.containerVolume} m³`;
-        if (hudWt) hudWt.textContent = `${result.weight} kg`;
+        if (hudWt) {
+            hudWt.textContent = overloaded
+                ? `${result.weight} kg / ${result.maxPayload} kg`
+                : `${result.weight} kg`;
+            hudWt.style.color = overloaded ? '#ef4444' : '';
+        }
         if (hudUtil) hudUtil.textContent = `${result.utilization}%`;
         if (hudCog) hudCog.textContent = result.cogStatus;
 
@@ -1327,9 +1458,20 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             if (hudUnplacedRow) hudUnplacedRow.style.display = 'none';
             if (hudStatusBadge) {
-                hudStatusBadge.textContent = contCount > 1 ? `Đủ 100% (${contCount} Cont)` : '100% Vừa vặn';
+                hudStatusBadge.textContent = fleetReq === 0
+                    ? 'Chưa có hàng'
+                    : (contCount > 1 ? `Đủ 100% (${contCount} Cont)` : '100% Vừa vặn');
                 hudStatusBadge.classList.remove('warning', 'info');
             }
+        }
+
+        // Overload outranks every other status: a fully placed lot is still not shippable when it is too heavy
+        if (hudStatusBadge && overloadedConts.length > 0) {
+            hudStatusBadge.textContent = contCount > 1
+                ? `⚠️ Quá tải: Cont ${overloadedConts.join(', ')}`
+                : `⚠️ Quá tải ${result.weightUtilization}%`;
+            hudStatusBadge.classList.remove('info');
+            hudStatusBadge.classList.add('warning');
         }
 
         // Result Table Elements
@@ -1362,7 +1504,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (resVol) resVol.textContent = `${result.volume} m³`;
         if (resCapacity) resCapacity.textContent = `${result.containerVolume} m³`;
-        if (resMass) resMass.textContent = `${result.weight} kg`;
+        if (resMass) {
+            resMass.textContent = overloaded ? `${result.weight} kg — ⚠️ QUÁ TẢI` : `${result.weight} kg`;
+            resMass.style.color = overloaded ? '#ef4444' : '';
+        }
         if (resPayload) resPayload.textContent = `${result.maxPayload.toLocaleString()} kg`;
         if (resUtil) resUtil.textContent = `${result.utilization}% (Thể tích) | ${result.weightUtilization}% (Tải trọng)`;
         if (resCog) resCog.textContent = result.cogStatus;
@@ -1424,18 +1569,23 @@ document.addEventListener('DOMContentLoaded', () => {
         // Aggregate actual placed counts per SKU across all containers in simulation
         const placedBySku = new Map();
         let totalFleetPlaced = 0;
-        let fleetCapacityVol = 0;
         let fleetMaxPayload = 0;
         let cogSummaryText = 'Cân đối (Tâm cont)';
 
         fleet.forEach(eqKey => {
             const d = equipmentData[eqKey] || equipmentData['40hc'];
-            fleetCapacityVol += (d.maxVol || 76.3);
             const numPayload = parseInt(String(d.payload || '26460').replace(/[^\d]/g, '')) || 26460;
             fleetMaxPayload += numPayload;
         });
 
-        if (simulation && Array.isArray(simulation.multiContainerData) && simulation.multiContainerData.length > 0) {
+        const loadedConts = simulation?.multiContainerData || [];
+        const loadedVol = loadedConts.reduce((acc, c) => acc + (parseFloat(c.stats.volume) || 0), 0);
+        const capacityVol = loadedConts.reduce((acc, c) => {
+            const spec = simulation.containerSpecs[c.type];
+            return acc + spec.l * spec.w * spec.h;
+        }, 0);
+
+        if (loadedConts.length > 0) {
             simulation.multiContainerData.forEach(c => {
                 (c.boxMeshesData || []).forEach(b => {
                     placedBySku.set(b.name, (placedBySku.get(b.name) || 0) + 1);
@@ -1458,6 +1608,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         let totalVol = 0;
+        let chargeableVol = 0; // carriers charge the outer (box) dimensions, also for rolls
         let totalWt = 0;
         let totalQty = 0;
 
@@ -1468,13 +1619,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const usedBySku = new Map();
 
         cargoItems.forEach((item, idx) => {
-            const w = item.width || 50;
-            const l = item.length || 60;
-            const h = item.height || 40;
-            const q = item.qty || 1;
+            const w = item.width;
+            const l = item.length;
+            const h = item.height;
+            const q = item.qty;
             const rawWt = parseFloat(item.weight);
             const wt = isNaN(rawWt) ? 0 : Math.max(0, rawWt);
-            const itemVol = (w * l * h * q) / 1000000;
+            const itemVol = cargoUnitCbm(l, w, h, item.type) * q;
+            chargeableVol += (l * w * h * q) / 1000000;
             const itemWt = wt * q;
 
             totalVol += itemVol;
@@ -1484,7 +1636,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Allocate placed boxes across duplicate SKU names if any
             const totalSkuPlaced = placedBySku.get(item.name) || 0;
             const alreadyAllocated = usedBySku.get(item.name) || 0;
-            const rowPlaced = totalFleetPlaced > 0
+            const rowPlaced = loadedConts.length > 0
                 ? Math.min(q, Math.max(0, totalSkuPlaced - alreadyAllocated))
                 : q;
             usedBySku.set(item.name, alreadyAllocated + rowPlaced);
@@ -1494,22 +1646,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 const statusColor = rowPlaced < q ? 'color:#ef4444;font-weight:700;' : 'color:#10b981;font-weight:700;';
                 tr.innerHTML = `
                     <td>${idx + 1}</td>
-                    <td><strong>${item.name}</strong></td>
+                    <td><strong>${escapeHtml(item.name)}</strong></td>
                     <td>${fmtDim(l)} × ${fmtDim(w)} × ${fmtDim(h)}</td>
                     <td style="${statusColor}">${rowPlaced.toLocaleString()} / ${q.toLocaleString()}</td>
                     <td>${wt}</td>
                     <td>${itemWt.toLocaleString('en-US', { maximumFractionDigits: 1 })}</td>
                     <td>${itemVol.toFixed(3)}</td>
-                    <td>${item.stop || 'Stop 1'}</td>
+                    <td>${escapeHtml(item.stop || 'Stop 1')}</td>
                 `;
                 tableBody.appendChild(tr);
             }
         });
 
         const totalCft = (totalVol * 35.3147).toFixed(1);
-        const freightTon = Math.max(totalVol, totalWt / 1000).toFixed(2);
-        const airVolWeight = Math.round((totalVol * 1000000) / 6000);
-        const utilPercent = fleetCapacityVol > 0 ? ((totalVol / fleetCapacityVol) * 100).toFixed(1) : '0.0';
+        const freightTon = Math.max(chargeableVol, totalWt / 1000).toFixed(2);
+        const airVolWeight = Math.round((chargeableVol * 1000000) / 6000);
+        const utilPercent = capacityVol > 0 ? ((loadedVol / capacityVol) * 100).toFixed(1) : '0.0';
 
         const modalJobId = document.getElementById('modalJobId');
         const modalEquip = document.getElementById('modalEquipmentName');
@@ -1530,10 +1682,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (modalCbm) modalCbm.textContent = `${totalVol.toFixed(3)} m³`;
         if (modalCft) modalCft.textContent = `${totalCft} CFT`;
         if (modalGross) modalGross.textContent = `${totalWt.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg`;
-        if (modalMaxPayload) modalMaxPayload.textContent = `Max: ${fleetMaxPayload.toLocaleString()} kg (${fleet.length} cont)`;
+        if (modalMaxPayload) {
+            const overloadedConts = getOverloadedContainerNumbers();
+            modalMaxPayload.textContent = `Max: ${fleetMaxPayload.toLocaleString()} kg (${fleet.length} cont)`
+                + (overloadedConts.length > 0 ? ` — ⚠️ Quá tải: Cont ${overloadedConts.join(', ')}` : '');
+            modalMaxPayload.style.color = overloadedConts.length > 0 ? '#dc2626' : '';
+        }
         if (modalFt) modalFt.textContent = `${freightTon} FT`;
         if (modalAir) modalAir.textContent = `${airVolWeight.toLocaleString()} kg`;
-        if (modalUtil) modalUtil.textContent = `${utilPercent}%`;
+        if (modalUtil) modalUtil.textContent = totalFleetPlaced < totalQty
+            ? `${utilPercent}% (xếp ${totalFleetPlaced.toLocaleString()}/${totalQty.toLocaleString()} kiện)`
+            : `${utilPercent}%`;
         if (modalCogEval) modalCogEval.textContent = `Trọng tâm: ${cogSummaryText}`;
 
         summaryModal.style.display = 'flex';
@@ -1573,107 +1732,306 @@ document.addEventListener('DOMContentLoaded', () => {
     let pasteSourceUnit = 'cm';
     let parsedPasteRows = [];
 
-    function parseNumberCell(str) {
-        if (str === undefined || str === null) return NaN;
-        const cleaned = String(str).trim().replace(/,/g, '');
-        if (!cleaned) return NaN;
-        return parseFloat(cleaned);
+    // ===== Shared cargo table reader (Excel file, CSV and pasted cells) =====
+    const TO_CM = { mm: 0.1, cm: 1, m: 100, in: 2.54 };
+
+    // Which character marks decimals in this table? Only cells that leave no doubt count ("35,5", "0,045", "1.200,5").
+    function detectDecimalSeparator(matrix) {
+        let comma = 0, dot = 0;
+        matrix.forEach(row => (row || []).forEach(cell => {
+            if (typeof cell !== 'string') return;
+            const s = cell.trim().replace(/\s*[a-z"″]*$/i, '');
+            if (/^(\d+,(\d{1,2}|\d{4,})|0,\d+|\d{1,3}(\.\d{3})+,\d+)$/.test(s)) comma++;
+            else if (/^(\d+\.(\d{1,2}|\d{4,})|0\.\d+|\d{1,3}(,\d{3})+\.\d+)$/.test(s)) dot++;
+        }));
+        if (comma > 0 && dot === 0) return ',';
+        if (dot > 0 && comma === 0) return '.';
+        return null;
     }
 
-    function parsePastedExcelText(rawText, unit = 'cm') {
-        const lines = String(rawText || '')
-            .split(/\r?\n/)
-            .map(l => l.trim())
-            .filter(l => l.length > 0);
-        if (lines.length === 0) return [];
+    // "35,5" / "35.5" / "1.200,5" / "1,200.5" -> number. One separator followed by exactly 3 digits is ambiguous
+    // ("1.200"): 'thousands' and 'decimal' settle it, otherwise the table's own style decides, then US notation.
+    function parseLocaleNumber(text, decimalSep = null, threeDigits = 'auto') {
+        const s = String(text).replace(/[\s\u00a0]/g, '');
+        if (!/^-?\d[\d.,]*$/.test(s)) return NaN;
+        const lastDot = s.lastIndexOf('.');
+        const lastComma = s.lastIndexOf(',');
+        if (lastDot < 0 && lastComma < 0) return parseFloat(s);
 
-        const splitLine = (line) => {
-            if (line.includes('\t')) return line.split('\t').map(s => s.trim());
-            if (line.includes(';')) return line.split(';').map(s => s.trim());
-            return line.split(',').map(s => s.trim());
-        };
+        if (lastDot >= 0 && lastComma >= 0) {
+            const dec = lastDot > lastComma ? '.' : ',';
+            const [whole, frac, extra] = s.split(dec);
+            if (extra !== undefined) return NaN;
+            return parseFloat(`${whole.replace(/[.,]/g, '')}.${frac}`);
+        }
 
-        const firstCols = splitLine(lines[0]);
-        const headerJoined = firstCols.join(' ').toLowerCase();
-        const isHeaderRow = /(tên|name|sku|mã|item|dài|length|rộng|width|cao|height|số lượng|qty)/.test(headerJoined)
-            && isNaN(parseNumberCell(firstCols[1])) && isNaN(parseNumberCell(firstCols[2]));
+        const sep = lastDot >= 0 ? '.' : ',';
+        const parts = s.split(sep);
+        if (parts.length > 2) {
+            return parts.slice(1).every(p => p.length === 3) ? parseFloat(parts.join('')) : NaN;
+        }
+        const ambiguous = parts[1].length === 3 && !/^-?0*$/.test(parts[0]);
+        const isDecimal = !ambiguous ||
+            (threeDigits !== 'thousands' && (decimalSep ? sep === decimalSep : (threeDigits === 'decimal' || sep === '.')));
+        return parseFloat(parts.join(isDecimal ? '.' : ''));
+    }
 
-        let colMap = null;
-        let startIdx = 0;
-        if (isHeaderRow) {
-            startIdx = 1;
-            colMap = { name: -1, l: -1, w: -1, h: -1, qty: -1, weight: -1, color: -1, stop: -1 };
-            firstCols.forEach((h, i) => {
-                const k = h.toLowerCase();
-                if (colMap.name === -1 && /(tên|name|sku|mã|item|product|style)/.test(k)) colMap.name = i;
-                else if (colMap.l === -1 && /(dài|length|\bl\b)/.test(k)) colMap.l = i;
-                else if (colMap.w === -1 && /(rộng|width|\bw\b)/.test(k)) colMap.w = i;
-                else if (colMap.h === -1 && /(cao|height|\bh\b)/.test(k)) colMap.h = i;
-                else if (colMap.qty === -1 && /(số lượng|qty|quantity|\bsl\b|pcs|ctn|carton)/.test(k)) colMap.qty = i;
-                else if (colMap.weight === -1 && /(đơn trọng|weight|trọng lượng|khối lượng|\bwt\b|kg)/.test(k) && !/tổng|total/.test(k)) colMap.weight = i;
-                else if (colMap.color === -1 && /(màu|color|hex)/.test(k)) colMap.color = i;
-                else if (colMap.stop === -1 && /(stop|điểm dỡ)/.test(k)) colMap.stop = i;
+    // Reads one cell; a trailing unit is accepted only when it is one the column can have
+    function readNumberCell(cell, unitPattern, decimalSep, threeDigits) {
+        if (typeof cell === 'number') return isFinite(cell) ? cell : NaN;
+        const m = String(cell ?? '').trim().match(/^(-?\d[\d.,\s\u00a0]*)(.*)$/);
+        if (!m || !unitPattern.test(m[2].trim())) return NaN;
+        return parseLocaleNumber(m[1], decimalSep, threeDigits);
+    }
+
+    // "Trọng lượng (kg)" -> "trong luong kg"
+    function normalizeHeader(cell) {
+        return String(cell ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd')
+            .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+
+    const UNIT_SUFFIX = '( (mm|cm|m|in|inch|inches))?$';
+    const WEIGHT_WORDS = /\b(trong luong|khoi luong|don trong|can nang|weight|wt|tl|gross|net|gw|nw|g w|n w|kgs?|lbs?)\b/;
+    // First matching rule names the column; within a rule, earlier patterns are preferred when several columns match
+    const COLUMN_RULES = [
+        { key: 'color', match: [/\b(mau|color|colour|hex)\b/], not: /\b(ten|hang)\b/ },
+        { key: null, match: [/\b(cbm|the tich|volume|m3|cft)\b/] },
+        { key: null, match: [/\bdai\b.*\brong\b|\blength\b.*\bwidth\b|\bl x w\b|\bd x r\b/] }, // sizes merged in one cell
+        { key: 'l', match: [/\b(dai|length)\b/, new RegExp('^(l|d)' + UNIT_SUFFIX)], not: /\bdai ly\b/ },
+        { key: 'w', match: [/\b(rong|width)\b/, new RegExp('^(w|r)' + UNIT_SUFFIX)] },
+        { key: 'h', match: [/\b(cao|height)\b/, new RegExp('^(h|c)' + UNIT_SUFFIX)] },
+        {
+            key: 'qty',
+            match: [/\b(so kien|so thung|so cuon|so cay|ctns?)\b/, /\b(so luong|qty|quantity|sl)\b/, /\b(cartons?|packages|pkgs?|pcs|pieces)\b|^(kien|thung|cuon)$/],
+            not: /\b(per|moi|no|size|name|type|code|ma|ten|loai|kgs?|lbs?|weight|pcs ctn|pc ctn)\b/
+        },
+        { key: 'weightTotal', match: [/\b(tong|total)\b/], only: WEIGHT_WORDS },
+        { key: 'weight', match: [/\b(don trong|moi kien|moi thung|unit)\b/, /\b(gross|gw|g w)\b/, /\b(trong luong|khoi luong|can nang|weight|wt|tl|kgs?|lbs?)\b/, /./], only: WEIGHT_WORDS },
+        { key: 'stop', match: [/\b(stop|diem do|diem giao)\b/] },
+        { key: 'stack', match: [/\b(xep chong|cho de|stackable)\b/] },
+        { key: 'floor', match: [/\b(dat san|floor)\b/] },
+        { key: 'position', match: [/\b(vi tri|position)\b/] },
+        { key: 'priority', match: [/\b(uu tien|priority)\b/] },
+        { key: 'lock', match: [/\bkhoa xoay\b/] },
+        { key: 'rotation', match: [/\b(xoay|rotation)\b/] },
+        { key: 'type', match: [/\b(loai hang|loai kien|hinh dang|shape|cargo type)\b/] },
+        { key: 'name', match: [/\b(ten|name)\b/, /\b(sku|ma)\b/, /\b(item|product|style|description|article|hang hoa|mat hang)\b/] }
+    ];
+
+    function mapHeaderRow(row) {
+        const cols = {};
+        const rank = {};
+        (row || []).forEach((cell, idx) => {
+            const text = normalizeHeader(cell);
+            if (!text) return;
+            for (const rule of COLUMN_RULES) {
+                const priority = rule.match.findIndex(rx => rx.test(text));
+                if (priority < 0 || (rule.not && rule.not.test(text)) || (rule.only && !rule.only.test(text))) continue;
+                if (rule.key && (cols[rule.key] === undefined || priority < rank[rule.key])) {
+                    cols[rule.key] = idx;
+                    rank[rule.key] = priority;
+                }
+                break;
+            }
+        });
+        return cols;
+    }
+
+    const hasSizeColumns = (cols) => cols.l !== undefined && cols.w !== undefined && cols.h !== undefined;
+
+    // The header may sit below title rows, and may span two rows ("Kích thước (mm)" above "Dài | Rộng | Cao")
+    function findHeader(matrix) {
+        let partial = null;
+        for (let r = 0; r < Math.min(30, matrix.length); r++) {
+            const cols = mapHeaderRow(matrix[r]);
+            if (hasSizeColumns(cols)) {
+                const used = new Set(Object.values(cols));
+                const above = r > 0 ? mapHeaderRow(matrix[r - 1]) : {};
+                Object.keys(above).forEach(key => {
+                    if (cols[key] === undefined && !used.has(above[key])) cols[key] = above[key];
+                });
+                return { row: r, cols };
+            }
+            if (Object.keys(cols).length >= 2 && (!partial || Object.keys(cols).length > Object.keys(partial.cols).length)) {
+                partial = { row: r, cols };
+            }
+        }
+        return { row: -1, cols: partial ? partial.cols : {} };
+    }
+
+    function unitFromHeader(cell) {
+        const m = normalizeHeader(cell).match(/\b(mm|cm|m|inch|inches|in)\b/);
+        return m ? (m[1].startsWith('in') ? 'in' : m[1]) : null;
+    }
+
+    // Turns a table (array of rows) into cargo lines. Nothing is guessed silently: lines that cannot be read are
+    // returned in 'skipped' and a table without the needed columns gives an 'error' instead of default sizes.
+    // fixedUnit: unit chosen by the user (paste box); otherwise the unit is taken from the header, cm by default.
+    function parseCargoTable(matrix, { fixedUnit = null, allowHeaderless = false, firstLine = 1 } = {}) {
+        const result = { rows: [], skipped: [], notes: [], error: null };
+        const isBlank = (v) => v === undefined || v === null || String(v).trim() === '';
+        if (!matrix.some(row => (row || []).some(c => !isBlank(c)))) {
+            result.error = 'Bảng không có dữ liệu.';
+            return result;
+        }
+
+        const decimalSep = detectDecimalSeparator(matrix);
+        const header = findHeader(matrix);
+        let cols = header.cols;
+        let firstRow = header.row + 1;
+
+        if (header.row < 0) {
+            // Fixed layout without a header: [STT] | Name | L | W | H | Qty | Weight
+            const num = (v) => readNumberCell(v, /^[a-z"″']*$/i, decimalSep, 'auto');
+            const row = matrix.find(r => (r || []).filter(c => !isBlank(c)).length >= 4) || [];
+            const looksNumeric = (from) => [from, from + 1, from + 2].every(i => num(row[i]) > 0);
+            const hasIndex = /^\d{1,3}$/.test(String(row[0] ?? '').trim()) && row.length >= 6 && looksNumeric(2)
+                && (isNaN(num(row[1])) || String(row[1]).trim().length >= 4);
+            const offset = hasIndex ? 1 : 0;
+            if (!allowHeaderless || !looksNumeric(offset + 1)) {
+                const missing = [['l', 'Dài'], ['w', 'Rộng'], ['h', 'Cao'], ['qty', 'Số lượng']]
+                    .filter(([key]) => cols[key] === undefined).map(([, label]) => label);
+                result.error = `Không tìm thấy cột: ${missing.join(', ')}. Dài, Rộng, Cao phải nằm ở 3 cột riêng.`;
+                return result;
+            }
+            cols = { name: offset, l: offset + 1, w: offset + 2, h: offset + 3, qty: offset + 4, weight: offset + 5 };
+            firstRow = 0;
+        } else if (cols.qty === undefined) {
+            result.error = 'Không tìm thấy cột: Số lượng (Số kiện, SL, Qty, Ctns...).';
+            return result;
+        }
+
+        const headerCell = (key) => (header.row >= 0 && cols[key] !== undefined ? matrix[header.row][cols[key]] : '');
+        const groupUnit = header.row > 0
+            ? (matrix[header.row - 1] || []).filter(c => /\b(kich thuoc|size|dimensions?|measurement)\b/.test(normalizeHeader(c))).map(unitFromHeader).find(Boolean)
+            : null;
+        const unitOf = {};
+        ['l', 'w', 'h'].forEach(key => { unitOf[key] = fixedUnit || unitFromHeader(headerCell(key)) || groupUnit || 'cm'; });
+        const statedUnit = unitFromHeader(headerCell('l')) || groupUnit;
+        if (fixedUnit && statedUnit && statedUnit !== fixedUnit) {
+            result.notes.push(`Tiêu đề ghi đơn vị "${statedUnit}" nhưng đang chọn "${fixedUnit}"`);
+        }
+        const weightFactor = (key) => (/\blbs?\b/.test(normalizeHeader(headerCell(key))) ? 0.45359237 : 1);
+        const suffixFor = { mm: /^(mm)?$/i, cm: /^(cm)?$/i, m: /^m?$/i, in: /^(in|inch|inches|"|″|'')?$/i };
+        const labels = { l: 'Dài', w: 'Rộng', h: 'Cao' };
+        let withoutWeight = 0;
+
+        for (let r = firstRow; r < matrix.length; r++) {
+            const row = matrix[r] || [];
+            const get = (key) => (cols[key] === undefined ? '' : row[cols[key]]);
+            const sizesBlank = ['l', 'w', 'h'].every(key => isBlank(get(key)));
+            if (sizesBlank && isBlank(get('qty'))) continue; // spacer, section title or signature line
+            if (sizesBlank && row.some(c => /^(tong|cong|total|grand total|sum)\b/.test(normalizeHeader(c)))) continue;
+            if (header.row >= 0 && hasSizeColumns(mapHeaderRow(row))) continue; // header repeated on a new page
+
+            const problems = [];
+            const size = {};
+            ['l', 'w', 'h'].forEach(key => {
+                // 1.200 mm is one thousand two hundred, 13,125 cm is not thirteen thousand
+                const v = readNumberCell(get(key), suffixFor[unitOf[key]], decimalSep, unitOf[key] === 'mm' ? 'thousands' : 'decimal');
+                if (!(v > 0)) problems.push(isBlank(get(key)) ? `thiếu ${labels[key]}` : `${labels[key]} "${get(key)}" không hợp lệ`);
+                size[key] = v;
+            });
+            const qty = readNumberCell(get('qty'), /^[^\d]*$/, decimalSep, 'thousands');
+            if (isBlank(get('qty'))) problems.push('thiếu số lượng');
+            else if (!(qty > 0) || !Number.isInteger(qty)) problems.push(`số lượng "${get('qty')}" không hợp lệ`);
+            if (problems.length > 0) {
+                result.skipped.push({ line: firstLine + r, reason: problems.join(', ') });
+                continue;
+            }
+
+            let weight = readNumberCell(get('weight'), /^(kgs?|lbs?)?$/i, decimalSep, 'auto') * weightFactor('weight');
+            if (!(weight > 0)) {
+                weight = readNumberCell(get('weightTotal'), /^(kgs?|lbs?)?$/i, decimalSep, 'auto') * weightFactor('weightTotal') / qty;
+            }
+            if (!(weight > 0)) {
+                weight = 0;
+                withoutWeight++;
+            }
+
+            const text = (key) => String(get(key) ?? '').trim();
+            const word = (key) => normalizeHeader(get(key));
+            const isNo = (key) => ['0', 'false', 'khong', 'no'].includes(word(key));
+            const isYes = (key) => ['1', 'true', 'co', 'yes', 'x'].includes(word(key));
+            const cm = (key) => parseFloat((size[key] * TO_CM[unitOf[key]]).toFixed(3));
+            const lCm = cm('l'), wCm = cm('w'), hCm = cm('h');
+            const stop = text('stop');
+            const rotation = ['fit', 'garment', 'locked', 'all'].includes(word('rotation')) ? word('rotation') : (isYes('lock') ? 'locked' : 'fit');
+            const type = /\b(fabric|cuon vai|vai|roll)\b/.test(word('type')) ? 'fabric'
+                : (/\b(cylinder|tru|drum|phuy)\b/.test(word('type')) ? 'cylinder' : 'box');
+
+            result.rows.push({
+                name: text('name') || `Kiện hàng ${result.rows.length + 1}`,
+                rawL: size.l, rawW: size.w, rawH: size.h,
+                lCm, wCm, hCm, qty,
+                weight: parseFloat(weight.toFixed(3)),
+                color: text('color'),
+                stop: stop === '' ? 'Stop 1' : (/^\d+$/.test(stop) ? `Stop ${stop}` : stop),
+                stackable: !isNo('stack'),
+                floorOnly: isYes('floor'),
+                position: ['rear', 'door'].includes(word('position')) ? word('position') : 'normal',
+                rotation, type,
+                priority: readNumberCell(get('priority'), /^$/, decimalSep, 'auto'),
+                cbm: cargoUnitCbm(lCm, wCm, hCm, type) * qty
             });
         }
 
-        const results = [];
-        for (let idx = startIdx; idx < lines.length; idx++) {
-            const cols = splitLine(lines[idx]);
-            if (cols.length < 4) continue;
-
-            let name, rawL, rawW, rawH, qty, weight = 0, color = '', stop = 'Stop 1';
-
-            if (colMap && colMap.l >= 0 && colMap.w >= 0 && colMap.h >= 0) {
-                name = (colMap.name >= 0 && cols[colMap.name]) ? cols[colMap.name] : `Kiện hàng ${results.length + 1}`;
-                rawL = parseNumberCell(cols[colMap.l]);
-                rawW = parseNumberCell(cols[colMap.w]);
-                rawH = parseNumberCell(cols[colMap.h]);
-                qty = colMap.qty >= 0 ? Math.round(parseNumberCell(cols[colMap.qty])) : 1;
-                if (colMap.weight >= 0) {
-                    const pw = parseNumberCell(cols[colMap.weight]);
-                    weight = isNaN(pw) ? 0 : Math.max(0, pw);
-                }
-                if (colMap.color >= 0) color = cols[colMap.color] || '';
-                if (colMap.stop >= 0 && cols[colMap.stop]) stop = cols[colMap.stop];
-            } else {
-                // Headerless auto-detection: check if col 0 is leading STT index (1, 2, 3...) followed by text name
-                let offset = 0;
-                if (cols.length >= 6 && /^\d+$/.test(cols[0]) && isNaN(parseNumberCell(cols[1]))) {
-                    offset = 1;
-                } else if (cols.length >= 6 && /^\d+$/.test(cols[0]) && cols[1].length >= 4 && !isNaN(parseNumberCell(cols[2])) && !isNaN(parseNumberCell(cols[3])) && !isNaN(parseNumberCell(cols[4]))) {
-                    // e.g. "1 | 0755946 | 35.56 | 33.02 | 21.59 | 175"
-                    const c0Num = parseInt(cols[0]);
-                    if (c0Num >= 1 && c0Num <= 500 && String(cols[0]).length <= 3) offset = 1;
-                }
-                name = cols[offset] || `Kiện hàng ${results.length + 1}`;
-                rawL = parseNumberCell(cols[offset + 1]);
-                rawW = parseNumberCell(cols[offset + 2]);
-                rawH = parseNumberCell(cols[offset + 3]);
-                qty = Math.round(parseNumberCell(cols[offset + 4]));
-                const pw = parseNumberCell(cols[offset + 5]);
-                weight = isNaN(pw) ? 0 : Math.max(0, pw);
-            }
-
-            if (isNaN(rawL) || isNaN(rawW) || isNaN(rawH) || rawL <= 0 || rawW <= 0 || rawH <= 0) continue;
-            if (isNaN(qty) || qty <= 0) qty = 1;
-
-            const lCm = parseFloat((rawL * (UNIT_TO_CM[unit] || 1)).toFixed(3));
-            const wCm = parseFloat((rawW * (UNIT_TO_CM[unit] || 1)).toFixed(3));
-            const hCm = parseFloat((rawH * (UNIT_TO_CM[unit] || 1)).toFixed(3));
-            const cbm = (lCm * wCm * hCm * qty) / 1000000;
-
-            results.push({ name, rawL, rawW, rawH, lCm, wCm, hCm, qty, weight, color, stop, cbm });
+        // Priority 1 is loaded first; lines without a priority follow, and equal priorities keep the file order
+        const rankOf = (row) => (isNaN(row.priority) ? Infinity : row.priority);
+        result.sortedByPriority = result.rows.some((row, i) => i > 0 && rankOf(row) < rankOf(result.rows[i - 1]));
+        if (result.sortedByPriority) {
+            result.rows.sort((a, b) => (rankOf(a) === rankOf(b) ? 0 : rankOf(a) - rankOf(b)));
         }
-        return results;
+
+        if (result.rows.length === 0 && !result.error) result.error = 'Không có dòng hàng nào đọc được.';
+        if (withoutWeight > 0) result.notes.push(`${withoutWeight} mã không có trọng lượng (tính 0 kg, chưa kiểm tra được quá tải)`);
+        return result;
+    }
+
+    function describeImportIssues(parsed, maxLines = 8) {
+        const lines = parsed.skipped.slice(0, maxLines).map(s => `Dòng ${s.line}: ${s.reason}`);
+        if (parsed.skipped.length > maxLines) lines.push(`… và ${parsed.skipped.length - maxLines} dòng khác`);
+        return lines;
+    }
+
+    // Splits pasted text into cells, respecting quotes ("1,200") when the separator is ; or ,
+    function splitPastedRows(rawText) {
+        const lines = String(rawText || '').split(/\r?\n/);
+        const separator = ['\t', ';', ','].find(sep => lines.some(l => l.includes(sep))) || '\t';
+        return lines.map(line => {
+            if (separator === '\t') return line.split('\t').map(c => c.trim().replace(/^"(.*)"$/, (_, inner) => inner.replace(/""/g, '"')));
+            const cells = [''];
+            let quoted = false;
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                const last = cells.length - 1;
+                if (quoted) {
+                    if (ch !== '"') cells[last] += ch;
+                    else if (line[i + 1] === '"') { cells[last] += '"'; i++; } // "" inside quotes is one quote character
+                    else quoted = false;
+                }
+                else if (ch === '"' && cells[last].trim() === '') { cells[last] = ''; quoted = true; }
+                else if (ch === separator) cells.push('');
+                else cells[last] += ch; // a quote in the middle of a cell (60") is ordinary text
+            }
+            return cells.map(c => c.trim());
+        });
+    }
+
+    function parsePastedExcelText(rawText, unit = 'cm') {
+        return parseCargoTable(splitPastedRows(rawText), { fixedUnit: unit, allowHeaderless: true });
     }
 
     function updatePastePreview() {
         if (!pasteExcelInput || !pastePreviewTableBody || !pastePreviewSummary) return;
-        parsedPasteRows = parsePastedExcelText(pasteExcelInput.value, pasteSourceUnit);
+        const parsed = parsePastedExcelText(pasteExcelInput.value, pasteSourceUnit);
+        parsedPasteRows = parsed.rows;
         const uLabel = UNIT_SHORT[pasteSourceUnit] || 'cm';
 
         if (parsedPasteRows.length === 0) {
-            pastePreviewSummary.textContent = 'Chưa nhận diện được dòng dữ liệu hợp lệ';
+            pastePreviewSummary.textContent = pasteExcelInput.value.trim()
+                ? `⛔ ${parsed.error} ${describeImportIssues(parsed, 3).join('; ')}`
+                : 'Chưa có dữ liệu dán';
             pastePreviewTableBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;padding:16px;">Dán dữ liệu từ Excel (cột: Tên, Dài, Rộng, Cao, SL, Đơn trọng) để xem trước</td></tr>';
             if (btnConfirmPasteExcel) btnConfirmPasteExcel.disabled = true;
             return;
@@ -1681,13 +2039,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const totQty = parsedPasteRows.reduce((s, r) => s + r.qty, 0);
         const totCbm = parsedPasteRows.reduce((s, r) => s + r.cbm, 0);
-        pastePreviewSummary.textContent = `${parsedPasteRows.length} mã hàng • ${totQty.toLocaleString()} kiện • ${totCbm.toFixed(3)} m³`;
+        const issues = [
+            ...(parsed.skipped.length > 0 ? [`Bỏ qua ${parsed.skipped.length} dòng — ${describeImportIssues(parsed, 3).join('; ')}`] : []),
+            ...parsed.notes
+        ];
+        pastePreviewSummary.textContent = `${parsedPasteRows.length} mã hàng • ${totQty.toLocaleString()} kiện • ${totCbm.toFixed(3)} m³`
+            + (parsed.sortedByPriority ? ' • đã sắp theo Độ ưu tiên' : '')
+            + (issues.length > 0 ? ` • ⚠️ ${issues.join(' • ')}` : '');
         if (btnConfirmPasteExcel) btnConfirmPasteExcel.disabled = false;
 
         pastePreviewTableBody.innerHTML = parsedPasteRows.map((r, i) => `
             <tr>
                 <td>${i + 1}</td>
-                <td><strong>${r.name}</strong></td>
+                <td><strong>${escapeHtml(r.name)}</strong></td>
                 <td>${r.rawL} × ${r.rawW} × ${r.rawH} ${uLabel}</td>
                 <td>${parseFloat(r.lCm.toFixed(2))} × ${parseFloat(r.wCm.toFixed(2))} × ${parseFloat(r.hCm.toFixed(2))} cm</td>
                 <td><strong>${r.qty}</strong></td>
@@ -1773,6 +2137,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const posSel = card.querySelector('.cargo-position');
                 if (posSel) posSel.value = r.position || 'normal';
 
+                // Always set, otherwise new cards inherit the rotation of the first card they are cloned from
+                const rotSel = card.querySelector('.cargo-rotation');
+                if (rotSel) rotSel.value = r.rotation || 'fit';
+
                 const targetType = r.type || 'box';
                 card.querySelectorAll('.radio-pill').forEach(p => {
                     const inp = p.querySelector('input');
@@ -1793,15 +2161,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 const cWtSpan = card.querySelector('[id^="totalWeight"]');
                 const cVolSpan = card.querySelector('[id^="totalVol"]');
                 if (cWtSpan) cWtSpan.textContent = ((r.weight || 0) * r.qty).toLocaleString('en-US', { maximumFractionDigits: 1 });
-                const cardVol = (targetType === 'fabric')
-                    ? (Math.PI * Math.pow(Math.max(r.wCm, r.hCm) / 2, 2) * r.lCm * r.qty) / 1000000
-                    : (r.wCm * r.lCm * r.hCm * r.qty) / 1000000;
+                const cardVol = cargoUnitCbm(r.lCm, r.wCm, r.hCm, targetType) * r.qty;
                 if (cVolSpan) cVolSpan.textContent = cardVol.toFixed(3);
             }
         });
 
         lastSmartFleetPlans = [];
         activeContainers = [selectedEquipment || '40hc'];
+        fleetMode = 'single';
         updateDimUnitLabels();
         updateOverallSummary();
         syncCardsToTable();
@@ -1894,6 +2261,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `Lọt cửa ISO (${st.doorDims?.w || '2.34'}×${st.doorDims?.h || '2.59'}m)`
                 : 'Không giới hạn cửa';
 
+            const overloaded = isOverloaded(st);
+            const weightHtml = overloaded
+                ? `<strong style="color:#dc2626;">⚠️ QUÁ TẢI: ${st.weight} / ${st.maxPayload} kg</strong>`
+                : `<strong>${st.weight || '0'} kg</strong>`;
+
             const viewsHtml = isCompact
                 ? `
                     <div class="plan-views-grid compact-grid">
@@ -1931,7 +2303,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `
                     <tr>
                         <td style="text-align:center;font-weight:700;">${sIdx + 1}</td>
-                        <td><span class="plan-color-dot" style="background:${sku.color};"></span><strong>${sku.name}</strong></td>
+                        <td><span class="plan-color-dot" style="background:${sku.color};"></span><strong>${escapeHtml(sku.name)}</strong></td>
                         <td>${sku.dimLcm}×${sku.dimWcm}×${sku.dimHcm} cm <small style="color:#64748b;">(${lIn}×${wIn}×${hIn}")</small></td>
                         <td style="text-align:right;font-weight:700;">${sku.qty.toLocaleString()}</td>
                         <td>${sku.minX.toFixed(2)}m → ${sku.maxX.toFixed(2)}m</td>
@@ -1947,7 +2319,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="plan-page-header">
                         <div>
                             <div class="plan-brand-title">TNG LOGISTICS • PHIẾU SƠ ĐỒ ĐÓNG HÀNG CONTAINER (LOADING PLAN)</div>
-                            <div class="plan-brand-sub">Lô hàng: <strong>${jobRef}</strong> &nbsp;|&nbsp; Khách hàng/PO: <strong>${customer}</strong> &nbsp;|&nbsp; Ngày lập: <strong>${todayStr}</strong></div>
+                            <div class="plan-brand-sub">Lô hàng: <strong>${escapeHtml(jobRef)}</strong> &nbsp;|&nbsp; Khách hàng/PO: <strong>${escapeHtml(customer)}</strong> &nbsp;|&nbsp; Ngày lập: <strong>${todayStr}</strong></div>
                             <div class="plan-brand-sub">Tổng đội cont: <strong>${fleetSummary}</strong> (${fleetTotalBoxes.toLocaleString()} kiện • ${fleetTotalCbm.toFixed(3)} m³) &nbsp;|&nbsp; ${marginNote} &nbsp;|&nbsp; ${doorNote}</div>
                         </div>
                         <div class="plan-cont-badge-box">
@@ -1960,7 +2332,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="plan-kpi-card"><span>Số kiện trong Cont</span><strong>${(st.placed || 0).toLocaleString()} kiện</strong></div>
                         <div class="plan-kpi-card"><span>Thể tích xếp</span><strong>${st.volume || '0.000'} / ${st.containerVolume || '0'} m³</strong></div>
                         <div class="plan-kpi-card"><span>Tỉ lệ lấp đầy</span><strong style="color:#0d9488;">${st.utilization || '0'}%</strong></div>
-                        <div class="plan-kpi-card"><span>Tổng trọng lượng</span><strong>${st.weight || '0'} kg</strong></div>
+                        <div class="plan-kpi-card"><span>Tổng trọng lượng</span>${weightHtml}</div>
                         <div class="plan-kpi-card"><span>Chiều dài chiếm chỗ</span><strong>${st.maxX || '0'} m</strong></div>
                         <div class="plan-kpi-card"><span>Trọng tâm (CoG)</span><strong>${st.cogStatus || 'Cân đối'}</strong></div>
                     </div>
@@ -2193,7 +2565,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (row.estDensity) tr.dataset.estDensity = row.estDensity;
         tr.innerHTML = `
             <td class="audit-row-idx" style="text-align:center;font-weight:700;">${idx}</td>
-            <td><input type="text" class="audit-row-name" value="${String(row.name || `Vải mã ${idx}`).replace(/"/g, '&quot;')}"></td>
+            <td><input type="text" class="audit-row-name" value="${escapeHtml(row.name || `Vải mã ${idx}`)}"></td>
             <td><input type="number" class="audit-row-len" min="10" step="any" value="${parseFloat(lenCm.toFixed(1))}"></td>
             <td><input type="number" class="audit-row-cbm" min="0" step="0.001" value="${isFinite(cbmPerRoll) ? parseFloat(cbmPerRoll.toFixed(4)) : 0}"></td>
             <td>
@@ -2277,15 +2649,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ===== Supplier Packing List (Excel / CSV / Paste) Smart Parser =====
-    function parsePlNumeric(val) {
+    function parsePlNumeric(val, decimalSep = null) {
         if (typeof val === 'number') return isFinite(val) ? val : 0;
-        const s = String(val || '').replace(/,/g, '').trim();
-        const m = s.match(/-?\d+(\.\d+)?/);
-        return m ? parseFloat(m[0]) : 0;
+        const m = String(val || '').match(/-?\d+([.,]\d+)*/);
+        return m ? (parseLocaleNumber(m[0], decimalSep) || 0) : 0;
     }
 
-    function normalizeWidthCm(rawW) {
-        const w = parsePlNumeric(rawW);
+    function normalizeWidthCm(rawW, decimalSep = null) {
+        const w = parsePlNumeric(rawW, decimalSep);
         if (!w || w <= 0) return 0;
         if (w < 5) return Math.round(w * 100 * 10) / 10; // meters -> cm
         if (w > 450) return Math.round((w / 10) * 10) / 10; // mm -> cm
@@ -2320,6 +2691,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function parseSupplierPackingListMatrix(matrixRows, sourceName = 'Packing List NCC', sheetName = '') {
         if (!Array.isArray(matrixRows) || matrixRows.length === 0) return null;
+        const decimalSep = detectDecimalSeparator(matrixRows);
         const sheetContMatch = String(sheetName || '').trim().match(/\b[A-Z]{4}\d{7}\b/);
         const defaultCont = sheetContMatch ? sheetContMatch[0] : 'CHUNG';
 
@@ -2409,12 +2781,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (ct) detectedContType = ct;
             }
 
-            const widthCm = colMap.width >= 0 ? normalizeWidthCm(row[colMap.width]) : 0;
-            const nw = colMap.nw >= 0 ? parsePlNumeric(row[colMap.nw]) : 0;
-            const cbm = colMap.cbm >= 0 ? parsePlNumeric(row[colMap.cbm]) : 0;
-            const outerDiam = colMap.outerDiam >= 0 ? parsePlNumeric(row[colMap.outerDiam]) : 0;
-            const gsm = colMap.gsm >= 0 ? parsePlNumeric(row[colMap.gsm]) : 0;
-            let qty = colMap.qty >= 0 ? Math.round(parsePlNumeric(row[colMap.qty])) : 0;
+            const widthCm = colMap.width >= 0 ? normalizeWidthCm(row[colMap.width], decimalSep) : 0;
+            const nw = colMap.nw >= 0 ? parsePlNumeric(row[colMap.nw], decimalSep) : 0;
+            const cbm = colMap.cbm >= 0 ? parsePlNumeric(row[colMap.cbm], decimalSep) : 0;
+            const outerDiam = colMap.outerDiam >= 0 ? parsePlNumeric(row[colMap.outerDiam], decimalSep) : 0;
+            const gsm = colMap.gsm >= 0 ? parsePlNumeric(row[colMap.gsm], decimalSep) : 0;
+            let qty = colMap.qty >= 0 ? Math.round(parsePlNumeric(row[colMap.qty], decimalSep)) : 0;
 
             // Skip non-data / header-repeat / empty metric rows
             if (widthCm <= 0 || (nw <= 0 && cbm <= 0 && outerDiam <= 0)) continue;
@@ -2581,7 +2953,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const totCbm = rows.reduce((s, r) => s + r.cbmPerRoll * r.lotQty, 0);
         const totWt = rows.reduce((s, r) => s + r.wt * r.lotQty, 0);
         if (auditPlSummaryInfo) {
-            auditPlSummaryInfo.innerHTML = `<i class="fas fa-check-circle"></i> <strong>${importedPlData.sourceName}</strong>: ${rows.length} nhóm mã • <strong>${totRolls.toLocaleString()}</strong> cuộn • <strong>${totCbm.toFixed(2)} CBM</strong> • <strong>${totWt.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg</strong> (${hasExplicitDiam ? 'Dùng' : 'Quy đổi Ø theo'} <strong>${methodDesc}</strong>)`;
+            auditPlSummaryInfo.innerHTML = `<i class="fas fa-check-circle"></i> <strong>${escapeHtml(importedPlData.sourceName)}</strong>: ${rows.length} nhóm mã • <strong>${totRolls.toLocaleString()}</strong> cuộn • <strong>${totCbm.toFixed(2)} CBM</strong> • <strong>${totWt.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg</strong> (${hasExplicitDiam ? 'Dùng' : 'Quy đổi Ø theo'} <strong>${methodDesc}</strong>)`;
         }
     }
 
@@ -2692,7 +3064,7 @@ document.addEventListener('DOMContentLoaded', () => {
             reader.onload = (ev) => {
                 try {
                     const wb = file.name.toLowerCase().endsWith('.csv')
-                        ? XLSX.read(new TextDecoder('utf-8').decode(ev.target.result), { type: 'string' })
+                        ? XLSX.read(new TextDecoder('utf-8').decode(ev.target.result), { type: 'string', raw: true })
                         : XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
                     const contSheetParses = [];
                     let bestParsed = null;
@@ -2752,8 +3124,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('Vui lòng dán nội dung bảng Packing List vào ô trống!', true);
                 return;
             }
-            const lines = raw.split(/\r?\n/).map(l => l.split(/\t|,(?=(?:[^"]*"[^"]*")*[^"]*$)/));
-            const parsed = parseSupplierPackingListMatrix(lines, 'Packing List dán từ Excel');
+            const parsed = parseSupplierPackingListMatrix(splitPastedRows(raw), 'Packing List dán từ Excel');
             if (parsed && auditPlPasteBox) auditPlPasteBox.style.display = 'none';
             loadParsedPlIntoUI(parsed);
         });
@@ -2934,6 +3305,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Sync main simulator UI to show the optimal audited fleet
         activeContainers = auditFleet.slice();
+        fleetMode = 'auto'; // the planner derives its own containers again on its next change
         selectedEquipment = contType;
         const eqInfo = equipmentData[contType];
         if (eqInfo) {
@@ -3042,7 +3414,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const skuRows = (c0.skuManifest || []).map((sku, i) => `
                 <tr>
                     <td style="text-align:center;">${i + 1}</td>
-                    <td><span class="plan-color-dot" style="background:${sku.color};"></span><strong>${sku.name}</strong></td>
+                    <td><span class="plan-color-dot" style="background:${sku.color};"></span><strong>${escapeHtml(sku.name)}</strong></td>
                     <td>${sku.dimLcm} × Ø${sku.dimWcm} cm</td>
                     <td style="text-align:right;font-weight:700;">${sku.qty.toLocaleString()}</td>
                     <td><strong>${sku.lanes} làn × ${sku.layers} tầng</strong></td>
@@ -3060,8 +3432,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="plan-page-header">
                         <div>
                             <div class="plan-brand-title">TNG LOGISTICS • SUPPLIER CONTAINER LOADING AUDIT REPORT (VI / EN)</div>
-                            <div class="plan-brand-sub">BÁO CÁO ĐỐI CHIẾU TẢI HÀNG NHÀ CUNG CẤP &nbsp;|&nbsp; Supplier: <strong>${r.supName}</strong> &nbsp;|&nbsp; Date: <strong>${todayStr}</strong></div>
-                            <div class="plan-brand-sub">Equipment: <strong>${r.contCount}×${r.contType.toUpperCase()}</strong> &nbsp;|&nbsp; Note: ${r.supNote || 'N/A'}</div>
+                            <div class="plan-brand-sub">BÁO CÁO ĐỐI CHIẾU TẢI HÀNG NHÀ CUNG CẤP &nbsp;|&nbsp; Supplier: <strong>${escapeHtml(r.supName)}</strong> &nbsp;|&nbsp; Date: <strong>${todayStr}</strong></div>
+                            <div class="plan-brand-sub">Equipment: <strong>${r.contCount}×${r.contType.toUpperCase()}</strong> &nbsp;|&nbsp; Note: ${escapeHtml(r.supNote || 'N/A')}</div>
                         </div>
                         <div class="plan-cont-badge-box">
                             <span class="plan-cont-pill">${r.pillText}</span>
@@ -3132,7 +3504,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     "Xếp chồng (1=Có, 0=Không)": 1,
                     "Khóa xoay (1=Khóa, 0=Tự do)": 0,
                     "Điểm dỡ hàng (Stop)": "Stop 1",
-                    "Độ ưu tiên (1-5)": 1
+                    "Độ ưu tiên (1=Xếp trước, 5=Xếp sau)": 1
                 },
                 {
                     "Tên kiện hàng (Item Name)": "Kiện Phụ Tùng B",
@@ -3145,7 +3517,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     "Xếp chồng (1=Có, 0=Không)": 1,
                     "Khóa xoay (1=Khóa, 0=Tự do)": 0,
                     "Điểm dỡ hàng (Stop)": "Stop 2",
-                    "Độ ưu tiên (1-5)": 2
+                    "Độ ưu tiên (1=Xếp trước, 5=Xếp sau)": 2
                 },
                 {
                     "Tên kiện hàng (Item Name)": "Pallet Hàng C",
@@ -3158,7 +3530,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     "Xếp chồng (1=Có, 0=Không)": 0,
                     "Khóa xoay (1=Khóa, 0=Tự do)": 1,
                     "Điểm dỡ hàng (Stop)": "Stop 1",
-                    "Độ ưu tiên (1-5)": 1
+                    "Độ ưu tiên (1=Xếp trước, 5=Xếp sau)": 1
                 }
             ];
 
@@ -3174,10 +3546,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (typeof XLSX === 'undefined') return;
             const cargoItems = getCargoData(true);
             const exportRows = cargoItems.map((item, idx) => {
-                const w = item.width || 50;
-                const l = item.length || 60;
-                const h = item.height || 40;
-                const q = item.qty || 1;
+                const w = item.width;
+                const l = item.length;
+                const h = item.height;
+                const q = item.qty;
                 const rawWt = parseFloat(item.weight);
                 const wt = isNaN(rawWt) ? 0 : Math.max(0, rawWt);
                 return {
@@ -3189,10 +3561,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     "Số lượng": q,
                     "Đơn trọng (kg)": wt,
                     "Tổng trọng lượng (kg)": wt * q,
-                    "Thể tích CBM (m³)": ((w * l * h * q) / 1000000).toFixed(3),
+                    "Thể tích CBM (m³)": (cargoUnitCbm(l, w, h, item.type) * q).toFixed(3),
                     "Xếp chồng (1=Có, 0=Không)": item.stackable === false ? 0 : 1,
                     "Chỉ đặt sàn (1=Có, 0=Không)": item.floorOnly === true ? 1 : 0,
                     "Vị trí ưu tiên": item.position || 'normal',
+                    "Loại hàng": item.type || 'box',
+                    "Kiểu xoay": item.rotation || 'fit',
                     "Điểm dỡ hàng": item.stop || 'Stop 1',
                     "Màu sắc": item.color || '#dc2626'
                 };
@@ -3223,128 +3597,31 @@ document.addEventListener('DOMContentLoaded', () => {
             const reader = new FileReader();
             reader.onload = (evt) => {
                 try {
-                    const data = new Uint8Array(evt.target.result);
-                    let workbook;
-                    if (file.name.toLowerCase().endsWith('.csv')) {
-                        const csvText = new TextDecoder('utf-8').decode(data).replace(/^\uFEFF/, '');
-                        workbook = XLSX.read(csvText, { type: 'string' });
-                    } else {
-                        workbook = XLSX.read(data, { type: 'array' });
+                    // raw: keep CSV cells as typed, otherwise SheetJS itself turns "35,5" into 355
+                    const workbook = file.name.toLowerCase().endsWith('.csv')
+                        ? XLSX.read(new TextDecoder('utf-8').decode(evt.target.result).replace(/^\uFEFF/, ''), { type: 'string', raw: true })
+                        : XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+
+                    // First sheet that contains a readable cargo table
+                    const parsedSheets = workbook.SheetNames.map(name => {
+                        const sheet = workbook.Sheets[name];
+                        const firstLine = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']).s.r + 1 : 1;
+                        return parseCargoTable(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: true }), { firstLine });
+                    });
+                    const parsed = parsedSheets.find(s => !s.error) || parsedSheets[0];
+
+                    if (parsed.error) {
+                        const details = describeImportIssues(parsed);
+                        alert(`Không nhập được file "${file.name}".\n${parsed.error}${details.length > 0 ? '\n' + details.join('\n') : ''}\n\nDanh sách hàng hiện tại được giữ nguyên.`);
+                        return;
                     }
-                    const firstSheetName = workbook.SheetNames[0];
-                    const worksheet = workbook.Sheets[firstSheetName];
-                    const rows = XLSX.utils.sheet_to_json(worksheet);
 
-                    if (rows && rows.length > 0) {
-                        // Clear existing cards
-                        const existingCards = cargoCardsContainer.querySelectorAll('.cargo-card');
-                        for (let i = 1; i < existingCards.length; i++) {
-                            existingCards[i].remove();
-                        }
-
-                        rows.forEach((r, idx) => {
-                            let card;
-                            if (idx === 0) {
-                                card = cargoCardsContainer.querySelector('.cargo-card');
-                            } else {
-                                const firstCard = cargoCardsContainer.querySelector('.cargo-card');
-                                duplicateCargoCard(firstCard, true);
-                                const allCards = cargoCardsContainer.querySelectorAll('.cargo-card');
-                                card = allCards[allCards.length - 1];
-                            }
-
-                            // Extract values supporting various header names & auto-converting (in)/(mm) Excel headers to cm
-                            const name = r['Tên hàng hóa'] || r['Tên kiện hàng (Item Name)'] || r['Tên hàng'] || r['Name'] || r['Item'] || `Kiện hàng ${idx + 1}`;
-                            const isInchRow = (r['Dài (in)'] !== undefined || r['Length (in)'] !== undefined || r['Dài (inch)'] !== undefined);
-                            const isMmRow = (r['Dài (mm)'] !== undefined || r['Length (mm)'] !== undefined);
-                            const srcScale = isInchRow ? 2.54 : (isMmRow ? 0.1 : 1);
-                            const rawL = parseFloat(r['Dài (cm)'] ?? r['Dài (in)'] ?? r['Dài (inch)'] ?? r['Dài (mm)'] ?? r['Dài'] ?? r['Length (in)'] ?? r['Length (mm)'] ?? r['Length'] ?? r['L']) || 60;
-                            const rawW = parseFloat(r['Rộng (cm)'] ?? r['Rộng (in)'] ?? r['Rộng (inch)'] ?? r['Rộng (mm)'] ?? r['Rộng'] ?? r['Width (in)'] ?? r['Width (mm)'] ?? r['Width'] ?? r['W']) || 50;
-                            const rawH = parseFloat(r['Cao (cm)'] ?? r['Cao (in)'] ?? r['Cao (inch)'] ?? r['Cao (mm)'] ?? r['Cao'] ?? r['Height (in)'] ?? r['Height (mm)'] ?? r['Height'] ?? r['H']) || 40;
-                            const l = rawL * srcScale;
-                            const w = rawW * srcScale;
-                            const h = rawH * srcScale;
-                            const q = parseInt(r['Số lượng (Qty)'] ?? r['Số lượng'] ?? r['Quantity'] ?? r['Qty']) || 1;
-                            const rawWt = r['Đơn trọng (kg)'] ?? r['Trọng lượng mỗi kiện (kg)'] ?? r['Khối lượng (kg)'] ?? r['Trọng lượng'] ?? r['Weight'] ?? r['Unit Wt (kg)'];
-                            const parsedWt = (rawWt !== undefined && rawWt !== null && String(rawWt).trim() !== '') ? parseFloat(rawWt) : 0;
-                            const wt = isNaN(parsedWt) ? 0 : Math.max(0, parsedWt);
-
-                            const rawCol = r['Màu sắc (Hex)'] ?? r['Màu sắc'] ?? r['Color'] ?? '';
-                            const colStr = String(rawCol).trim();
-                            const hexColor = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(colStr)
-                                ? colStr
-                                : defaultColors[idx % defaultColors.length];
-
-                            const rawStop = r['Điểm dỡ hàng'] ?? r['Điểm dỡ hàng (Stop)'] ?? r['Stop'];
-                            const stopVal = (rawStop !== undefined && rawStop !== null && String(rawStop).trim() !== '')
-                                ? String(rawStop).trim()
-                                : 'Stop 1';
-
-                            const rawStack = r['Xếp chồng (1=Có, 0=Không)'] ?? r['Xếp chồng'] ?? r['Cho đè lên'];
-                            const hasStackCol = (rawStack !== undefined && rawStack !== null && String(rawStack).trim() !== '');
-                            const stackVal = hasStackCol ? !(String(rawStack).trim() === '0' || String(rawStack).trim().toLowerCase() === 'false') : true;
-
-                            const rawFloor = r['Chỉ đặt sàn (1=Có, 0=Không)'] ?? r['Chỉ đặt sàn'];
-                            const hasFloorCol = (rawFloor !== undefined && rawFloor !== null && String(rawFloor).trim() !== '');
-                            const floorVal = hasFloorCol ? (String(rawFloor).trim() === '1' || String(rawFloor).trim().toLowerCase() === 'true') : false;
-
-                            const rawPos = r['Vị trí ưu tiên'] ?? r['Position'] ?? '';
-                            const posStr = String(rawPos).trim().toLowerCase();
-                            const posVal = (posStr === 'rear' || posStr === 'door') ? posStr : 'normal';
-
-                            const rawRot = r['Khóa xoay (1=Khóa, 0=Tự do)'];
-                            const hasRotCol = (rawRot !== undefined && rawRot !== null && String(rawRot).trim() !== '');
-                            const rotVal = hasRotCol
-                                ? ((String(rawRot).trim() === '1' || String(rawRot).trim().toLowerCase() === 'true') ? 'locked' : 'fit')
-                                : null;
-
-                            if (card) {
-                                card.querySelector('.cargo-name').value = name;
-                                card.querySelector('.cargo-length').value = fromCm(l, currentDimUnit);
-                                card.querySelector('.cargo-width').value = fromCm(w, currentDimUnit);
-                                card.querySelector('.cargo-height').value = fromCm(h, currentDimUnit);
-                                card.querySelector('.cargo-qty').value = q;
-                                card.querySelector('.cargo-weight').value = wt;
-                                card.dataset.stop = stopVal;
-
-                                const incCb = card.querySelector('.cargo-include');
-                                if (incCb) incCb.checked = true;
-                                card.classList.remove('cargo-excluded');
-
-                                const colPicker = card.querySelector('.color-picker');
-                                if (colPicker) colPicker.value = hexColor;
-
-                                const stackCb = card.querySelector('.cargo-stackable') || card.querySelector('.checkbox-pill input');
-                                const stackPill = card.querySelector('.stack-pill') || card.querySelector('.checkbox-pill');
-                                if (stackCb) stackCb.checked = stackVal;
-                                if (stackPill) stackPill.classList.toggle('active', stackVal);
-
-                                const floorCb = card.querySelector('.cargo-floor-only');
-                                const floorPill = card.querySelector('.floor-pill');
-                                if (floorCb) floorCb.checked = floorVal;
-                                if (floorPill) floorPill.classList.toggle('active', floorVal);
-
-                                const posSel = card.querySelector('.cargo-position');
-                                if (posSel) posSel.value = posVal;
-
-                                const rotSel = card.querySelector('.cargo-rotation');
-                                if (rotSel && rotVal) rotSel.value = rotVal;
-
-                                const cWtSpan = card.querySelector('[id^="totalWeight"]');
-                                const cVolSpan = card.querySelector('[id^="totalVol"]');
-                                if (cWtSpan) cWtSpan.textContent = (wt * q).toLocaleString('en-US', { maximumFractionDigits: 1 });
-                                if (cVolSpan) cVolSpan.textContent = ((w * l * h * q) / 1000000).toFixed(3);
-                            }
-                        });
-
-                        lastSmartFleetPlans = [];
-                        activeContainers = [selectedEquipment || '40hc'];
-                        updateOverallSummary();
-                        syncCardsToTable();
-                        evaluateBestFitAndSync();
-                        showToast(`Đã nhập thành công ${rows.length} loại hàng hóa từ file Excel!`);
-                    } else {
-                        showToast('Không tìm thấy dữ liệu hàng hóa trong file đã chọn!', true);
+                    applyCargoItemsToCards(parsed.rows, 'replace');
+                    const totQty = parsed.rows.reduce((s, r) => s + r.qty, 0);
+                    showToast(`Đã nhập ${parsed.rows.length} mã hàng (${totQty.toLocaleString()} kiện) từ file Excel${parsed.sortedByPriority ? ', đã sắp theo Độ ưu tiên' : ''}`);
+                    if (parsed.skipped.length > 0 || parsed.notes.length > 0) {
+                        const skippedNote = parsed.skipped.length > 0 ? [`BỎ QUA ${parsed.skipped.length} dòng không đọc được:`, ...describeImportIssues(parsed)] : [];
+                        alert([`Đã nhập ${parsed.rows.length} mã hàng, cần kiểm tra lại:`, ...skippedNote, ...parsed.notes].join('\n'));
                     }
                 } catch (err) {
                     console.error('Error importing Excel:', err);
@@ -3498,7 +3775,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Algorithm Radio Buttons Change Listener
     document.querySelectorAll('input[name="algorithm"]').forEach(radio => {
         radio.addEventListener('change', () => {
-            triggerLiveSimulation();
+            evaluateBestFitAndSync();
         });
     });
 
@@ -3642,10 +3919,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const bar = document.getElementById(barId);
             const stat = document.getElementById(statId);
             if (!bar || !stat) return;
-            const pctVol = Math.min(100, (grandTotalCbm / maxVol) * 100);
-            const pctWt = Math.min(100, (grandTotalWeightKg / maxPayload) * 100);
+            const pctVol = (grandTotalCbm / maxVol) * 100;
+            const pctWt = (grandTotalWeightKg / maxPayload) * 100;
             const pct = Math.max(pctVol, pctWt);
-            bar.style.width = `${pct.toFixed(1)}%`;
+            bar.style.width = `${Math.min(100, pct).toFixed(1)}%`;
             if (pct > 100) {
                 bar.style.background = '#dc2626';
                 stat.innerHTML = `<span style="color:#dc2626;font-weight:700;">Vượt tải cont (${pctVol.toFixed(1)}% thể tích, ${pctWt.toFixed(1)}% tải trọng)</span>`;
@@ -3730,51 +4007,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const rows = cbmTableBody.querySelectorAll('tr');
             if (rows.length === 0) return;
 
-            // Clear existing cards
-            const existingCards = cargoCardsContainer.querySelectorAll('.cargo-card');
-            for (let i = 1; i < existingCards.length; i++) {
-                existingCards[i].remove();
-            }
-
-            rows.forEach((row, idx) => {
-                let card;
-                if (idx === 0) {
-                    card = cargoCardsContainer.querySelector('.cargo-card');
-                } else {
-                    const firstCard = cargoCardsContainer.querySelector('.cargo-card');
-                    duplicateCargoCard(firstCard);
-                    const allCards = cargoCardsContainer.querySelectorAll('.cargo-card');
-                    card = allCards[allCards.length - 1];
-                }
-
-                const name = row.querySelector('.cbm-row-name')?.value || `Hàng hóa ${idx + 1}`;
-                let l = parseFloat(row.querySelector('.cbm-row-l')?.value) || 60;
-                let w = parseFloat(row.querySelector('.cbm-row-w')?.value) || 50;
-                let h = parseFloat(row.querySelector('.cbm-row-h')?.value) || 40;
-                let q = parseInt(row.querySelector('.cbm-row-q')?.value) || 1;
-                let wt = parseFloat(row.querySelector('.cbm-row-wt')?.value) || 10;
-
-                // If imperial, convert inches to cm and lbs to kg for 3D simulator
-                if (cbmUnitMode === 'imperial') {
-                    l = Math.round(l * 2.54);
-                    w = Math.round(w * 2.54);
-                    h = Math.round(h * 2.54);
-                    wt = Math.round(wt * 0.453592 * 10) / 10;
-                }
-
-                if (card) {
-                    card.querySelector('.cargo-name').value = name;
-                    card.querySelector('.cargo-length').value = l;
-                    card.querySelector('.cargo-width').value = w;
-                    card.querySelector('.cargo-height').value = h;
-                    card.querySelector('.cargo-qty').value = q;
-                    card.querySelector('.cargo-weight').value = wt;
-                }
-            });
-
-            updateOverallSummary();
-            evaluateBestFitAndSync();
-            syncCardsToTable();
+            const toCmFactor = cbmUnitMode === 'imperial' ? 2.54 : 1;
+            const toKgFactor = cbmUnitMode === 'imperial' ? 0.45359237 : 1;
+            const read = (row, sel, factor = 1) => parseFloat((Math.max(0, parseFloat(row.querySelector(sel)?.value) || 0) * factor).toFixed(3));
+            applyCargoItemsToCards(Array.from(rows).map((row, idx) => ({
+                name: row.querySelector('.cbm-row-name')?.value || `Hàng hóa ${idx + 1}`,
+                lCm: read(row, '.cbm-row-l', toCmFactor),
+                wCm: read(row, '.cbm-row-w', toCmFactor),
+                hCm: read(row, '.cbm-row-h', toCmFactor),
+                qty: Math.max(0, parseInt(row.querySelector('.cbm-row-q')?.value) || 0),
+                weight: read(row, '.cbm-row-wt', toKgFactor)
+            })), 'replace');
 
             // Switch to Load Planner tab
             const plannerTab = document.querySelector('[data-tab="load-planner"]');

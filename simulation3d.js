@@ -296,11 +296,16 @@ class ContainerSimulation {
         }
     }
 
+    // Stop order from the deepest (Stop 1) to the doors, numeric so that 'Stop 10' comes after 'Stop 2'
+    compareStops(a, b) {
+        return String(a || 'Stop 1').localeCompare(String(b || 'Stop 1'), undefined, { numeric: true });
+    }
+
     // Helper: Sort items for sequential loading based on algorithm, Include filter & Priority position
     sortCargoItemsByAlgorithm(cargoItems, algorithm) {
         const itemsCopy = cargoItems
             .filter(item => item.included !== false && (parseInt(item.qty) || 0) > 0)
-            .map((item, idx) => ({ ...item, _origIdx: idx }));
+            .map((item, idx) => ({ ...item, _origIdx: item._origIdx ?? idx }));
 
         if (algorithm === 'garment') {
             // Garment algorithm: default items to garment anti-wrinkle mode
@@ -325,19 +330,23 @@ class ContainerSimulation {
 
             // 2. Within same priority tier, apply selected algorithm ordering
             if (algorithm === 'stability') {
-                const diff = ((b.weight || 0) * (b.qty || 1)) - ((a.weight || 0) * (a.qty || 1));
+                // Heaviest single carton first (not the SKU's total weight), so lighter cartons end up on top
+                const diff = (parseFloat(b.weight) || 0) - (parseFloat(a.weight) || 0);
                 if (Math.abs(diff) > 0.001) return diff;
             } else if (algorithm === 'max-volume') {
                 const volA = ((a.width || 50) * (a.length || 60) * (a.height || 40) * (a.qty || 1));
                 const volB = ((b.width || 50) * (b.length || 60) * (b.height || 40) * (b.qty || 1));
                 if (Math.abs(volB - volA) > 0.001) return volB - volA;
+            } else if (algorithm === 'unit-volume') {
+                // Internal ordering tried by 'max-volume': biggest single carton first
+                const diff = this.itemUnitVolume(b) - this.itemUnitVolume(a);
+                if (Math.abs(diff) > 1e-6) return diff;
             } else if (algorithm === 'easy-loading') {
-                const cmp = (a.stop || 'Stop 1').localeCompare(b.stop || 'Stop 1');
+                const cmp = this.compareStops(a.stop, b.stop);
                 if (cmp !== 0) return cmp;
             } else {
-                const stopA = a.stop || 'Stop 1';
-                const stopB = b.stop || 'Stop 1';
-                if (stopA !== stopB) return stopA.localeCompare(stopB);
+                const cmp = this.compareStops(a.stop, b.stop);
+                if (cmp !== 0) return cmp;
             }
             return a._origIdx - b._origIdx;
         });
@@ -456,7 +465,8 @@ class ContainerSimulation {
             this.currentEquipment = contType;
 
             // Pack single container from remaining unplaced items
-            const packRes = this.packSingleContainerInternal(remainingCargo, spec, algorithm, options);
+            const packRes = this.packOneContainer(remainingCargo, spec, algorithm, options);
+            this.orderForLoading(packRes);
 
             this.multiContainerData.push({
                 index: idx,
@@ -498,6 +508,20 @@ class ContainerSimulation {
         };
     }
 
+    // Trial-packs the whole lot into one container without touching the plan currently on screen
+    tryFitOneContainer(cargoItems, algorithm = 'best-balance', contType = '40hc', options = {}) {
+        const prevPlacedBoxes = this.placedBoxes;
+        const prevSpatialGrid = this._spatialGrid;
+        const cargo = this.sortCargoItemsByAlgorithm(cargoItems, algorithm)
+            .map(it => ({ ...it, remainingQty: parseInt(it.qty) || 0 }));
+
+        const stats = this.packOneContainer(cargo, this.containerSpecs[contType], algorithm, options).stats;
+
+        this.placedBoxes = prevPlacedBoxes;
+        this._spatialGrid = prevSpatialGrid;
+        return stats;
+    }
+
     computeOptimalContainerCount(cargoItems, algorithm = 'best-balance', contType = '40hc', options = {}) {
         const prevEquipment = this.currentEquipment;
         const prevPlacedBoxes = this.placedBoxes;
@@ -511,12 +535,12 @@ class ContainerSimulation {
         }));
 
         let count = 0;
-        const maxConts = 20;
+        const maxConts = 200; // safety stop only; the loop ends as soon as nothing more can be placed
         while (count < maxConts) {
             const remTotal = remainingCargo.reduce((acc, it) => acc + (parseInt(it.remainingQty) || 0), 0);
             if (remTotal <= 0) break;
 
-            const packRes = this.packSingleContainerInternal(remainingCargo, spec, algorithm, options);
+            const packRes = this.packOneContainer(remainingCargo, spec, algorithm, options);
             if (!packRes || packRes.stats.placed <= 0) break;
 
             count++;
@@ -545,12 +569,7 @@ class ContainerSimulation {
             return [];
         }
 
-        const totalCargoVol = initialCargo.reduce((acc, it) => {
-            const l = (parseFloat(it.length) || 60) / 100;
-            const w = (parseFloat(it.width) || 50) / 100;
-            const h = (parseFloat(it.height) || 40) / 100;
-            return acc + l * w * h * it.remainingQty;
-        }, 0);
+        const totalCargoVol = initialCargo.reduce((acc, it) => acc + this.itemUnitVolume(it) * it.remainingQty, 0);
 
         const stdTypes = ['20dc', '40dc', '40hc', '45hc'];
         const typeVol = (t) => {
@@ -567,7 +586,8 @@ class ContainerSimulation {
         const plansMap = new Map();
         const recordPlan = (fleet, totalPlaced, totalUnplaced) => {
             if (totalUnplaced > 0 || fleet.length === 0) return;
-            // Canonical sort largest-first so ['40hc','20dc'] and ['20dc','40hc'] dedup cleanly
+            // Largest-first key so ['40hc','20dc'] and ['20dc','40hc'] dedup cleanly. The plan itself keeps the order
+            // that was packed and verified: filling the same containers in another order can leave cargo behind.
             const rank = { '45hc': 0, '40hc': 1, '40dc': 2, '20dc': 3 };
             const normalized = fleet.slice().sort((a, b) => (rank[a] ?? 9) - (rank[b] ?? 9));
             const key = normalized.join(',');
@@ -578,7 +598,7 @@ class ContainerSimulation {
             const costMap = { '20dc': 1.0, '40dc': 1.65, '40hc': 1.72, '45hc': 2.0 };
             const estCost = normalized.reduce((acc, t) => acc + (costMap[t] || 1.72), 0);
             plansMap.set(key, {
-                fleet: normalized,
+                fleet: fleet.slice(),
                 label: formatFleetLabel(normalized),
                 containerCount: normalized.length,
                 fleetCbm: fleetCbm.toFixed(1),
@@ -591,7 +611,7 @@ class ContainerSimulation {
 
         const packRemWithType = (rem, contType) => {
             const spec = this.containerSpecs[contType];
-            return this.packSingleContainerInternal(rem, spec, algorithm, options);
+            return this.packOneContainer(rem, spec, algorithm, options);
         };
 
         // 1. Check if a single standard container fits 100%
@@ -609,14 +629,10 @@ class ContainerSimulation {
             let rem = initialCargo;
             const prefix = [];
             const maxConts = 12;
+            if (totalCargoVol > typeVol(baseType) * maxConts) return; // cannot fit anyway, skip the slow search
 
             while (prefix.length < maxConts) {
-                const remVol = rem.reduce((acc, it) => {
-                    const l = (parseFloat(it.length) || 60) / 100;
-                    const w = (parseFloat(it.width) || 50) / 100;
-                    const h = (parseFloat(it.height) || 40) / 100;
-                    return acc + l * w * h * it.remainingQty;
-                }, 0);
+                const remVol = rem.reduce((acc, it) => acc + this.itemUnitVolume(it) * it.remainingQty, 0);
 
                 // If remaining cargo might fit in 1 last container, try ALL smaller/equal/larger endings!
                 if (prefix.length >= 1 && remVol <= typeVol('45hc') * 0.95) {
@@ -648,6 +664,11 @@ class ContainerSimulation {
         if (totalCargoVol > 30 && totalCargoVol <= 118) {
             evaluateBase('40dc');
         }
+        // Heavy cargo: a 20DC carries more weight than a 40' container, so several small ones can be the best fleet
+        const totalCargoWeight = initialCargo.reduce((acc, it) => acc + (parseFloat(it.weight) || 0) * it.remainingQty, 0);
+        if (options.enforcePayload === true && totalCargoWeight > this.containerSpecs['20dc'].payload) {
+            evaluateBase('20dc');
+        }
 
         this.currentEquipment = prevEquipment;
         this.placedBoxes = prevPlacedBoxes;
@@ -662,6 +683,73 @@ class ContainerSimulation {
         });
 
         return plans.slice(0, 4).map((p, idx) => ({ ...p, recommended: idx === 0 }));
+    }
+
+    // Volume of one carton in m³; fabric rolls count as cylinders, the same way placed volume is measured
+    itemUnitVolume(it) {
+        if ((it.type || 'box') === 'fabric') {
+            const d = Math.max(parseFloat(it.width) || 32, parseFloat(it.height) || 32) / 100;
+            return Math.PI * Math.pow(d / 2, 2) * ((parseFloat(it.length) || 160) / 100);
+        }
+        return ((parseFloat(it.length) || 60) * (parseFloat(it.width) || 50) * (parseFloat(it.height) || 40)) / 1000000;
+    }
+
+    // Packs one container. All planners go through here so that a fleet is checked exactly the way it is applied.
+    // 'max-volume' tries several SKU orders and keeps the fullest result (skipped for very large lots to stay responsive).
+    packOneContainer(cargoItems, spec, algorithm, options = {}) {
+        let best = this.packSingleContainerInternal(cargoItems, spec, algorithm, options);
+        if (algorithm !== 'max-volume' || best.stats.unplaced === 0) return best;
+
+        const qty = cargoItems.reduce((acc, it) => acc + (parseInt(it.remainingQty ?? it.qty) || 0), 0);
+        if (qty > 5000) return best;
+
+        for (const order of ['best-balance', 'unit-volume']) {
+            const res = this.packSingleContainerInternal(this.sortCargoItemsByAlgorithm(cargoItems, order), spec, algorithm, options);
+            if (parseFloat(res.stats.volume) > parseFloat(best.stats.volume) + 0.0005) best = res;
+        }
+        return best;
+    }
+
+    // Renumbers the loading steps so that every box can really be carried in: anything deeper in the same lane,
+    // and anything underneath, goes in first. Positions do not change and the packing order is kept where possible.
+    orderForLoading(packRes) {
+        const boxes = packRes.boxMeshesData;
+        const n = boxes.length;
+        const state = new Uint8Array(n); // 0 = waiting, 1 = being resolved, 2 = loaded
+        const order = [];
+
+        const mustPrecede = (b, a) => {
+            const oz = Math.min(a.z + a.w, b.z + b.w) - Math.max(a.z, b.z);
+            if (oz <= 0.005) return false;
+            if (b.x + b.l <= a.x + 0.003) {
+                return oz > 0.01 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.01;
+            }
+            return b.y + b.h / 2 < a.y + a.h / 2 - 0.001 &&
+                Math.min(a.x + a.l, b.x + b.l) - Math.max(a.x, b.x) > 0.005;
+        };
+
+        for (let start = 0; start < n; start++) {
+            if (state[start] !== 0) continue;
+            state[start] = 1;
+            const stack = [{ i: start, next: start + 1 }]; // everything before 'start' is already loaded
+            while (stack.length > 0) {
+                const frame = stack[stack.length - 1];
+                let j = frame.next;
+                while (j < n && !(state[j] === 0 && mustPrecede(boxes[j], boxes[frame.i]))) j++;
+                if (j < n) {
+                    frame.next = j + 1;
+                    state[j] = 1;
+                    stack.push({ i: j, next: start + 1 });
+                } else {
+                    state[frame.i] = 2;
+                    order.push(frame.i);
+                    stack.pop();
+                }
+            }
+        }
+
+        packRes.boxMeshesData = order.map((i, k) => ({ ...boxes[i], step: k + 1 }));
+        packRes.placedBoxes = order.map(i => packRes.placedBoxes[i]);
     }
 
     packSingleContainerInternal(cargoItems, spec, algorithm, options = {}) {
@@ -681,7 +769,7 @@ class ContainerSimulation {
         this.initSpatialGrid(CW);
 
         const boxMeshesData = [];
-        let candidatePoints = [{ x: 0, y: 0, z: -CW / 2 }];
+        let candidatePoints = [this.makeCandidatePoint(0, 0, -CW / 2)]; // always kept in fill order
 
         let totalPlaced = 0;
         let totalPlacedVolume = 0;
@@ -696,6 +784,13 @@ class ContainerSimulation {
         let cogSumZ = 0;
 
         const unplacedItems = [];
+
+        // 'Easy loading' promises that each stop can be unloaded without moving later stops' cargo
+        const stopRanks = new Map();
+        [...new Set(cargoItems.map(ci => ci.stop || 'Stop 1'))]
+            .sort((a, b) => this.compareStops(a, b))
+            .forEach((s, i) => stopRanks.set(s, i));
+        const strictStops = (algorithm === 'easy-loading' && stopRanks.size > 1);
 
         for (let itemIdx = 0; itemIdx < cargoItems.length; itemIdx++) {
             const item = cargoItems[itemIdx];
@@ -734,6 +829,13 @@ class ContainerSimulation {
                 ? 'garment'
                 : (item.rotation || 'fit');
 
+            // Extra placement rules that depend on the chosen algorithm
+            const rules = {
+                maxWeightRatio: algorithm === 'stability' ? 1.2 : 0,
+                stopRank: stopRanks.get(item.stop || 'Stop 1'),
+                strictStops: strictStops
+            };
+
             let placedCount = 0;
 
 // Dedicated Hexagonal-Nested Horizontal Cylinder Solver for Fabric Rolls (Cuộn vải nằm ngang xếp sole)
@@ -744,6 +846,8 @@ if (shapeType === "fabric") {
     const isStaggered = !(fabricMode === "squareX" || fabricMode === "squareZ");
     const allowCrossSkuMix = (options.mixFabricSkus !== false);
 
+    const zoneOf = (x) => (x.position === "rear" || x.position === "door") ? x.position : "normal";
+
     const pool = [];
     let endItemIdx = itemIdx;
     for (let fIdx = itemIdx; fIdx < cargoItems.length; fIdx++) {
@@ -751,6 +855,10 @@ if (shapeType === "fabric") {
         if ((fIt.type || "box") !== "fabric") break;
         const fQty = parseInt(fIt.remainingQty !== undefined ? fIt.remainingQty : fIt.qty) || 0;
         if (fQty <= 0) { endItemIdx = fIdx; continue; }
+        // Rolls with another position priority (rear / door) or, when unloading order is strict, another stop
+        // get their own zone further out instead of being mixed into this one.
+        if (zoneOf(fIt) !== zoneOf(item)) break;
+        if (strictStops && (fIt.stop || "Stop 1") !== (item.stop || "Stop 1")) break;
         const fW = (parseFloat(fIt.width) || 32) / 100;
         const fL = (parseFloat(fIt.length) || 160) / 100;
         const fH = (parseFloat(fIt.height) || 32) / 100;
@@ -779,7 +887,7 @@ if (shapeType === "fabric") {
     }
 
     const calcMaxKFor = (p, availH) => {
-        if (p.floorOnly) return (p.rollD <= availH + 0.001) ? 1 : 0;
+        if (p.floorOnly || !p.stackable) return (p.rollD <= availH + 0.001) ? 1 : 0;
         if (p.rollD > availH + 0.001) return 0;
         const geomMax = Math.floor((availH - p.rollD + 0.002) / p.hexDy) + 1;
         return p.maxLayers > 0 ? Math.min(geomMax, p.maxLayers) : geomMax;
@@ -789,7 +897,8 @@ if (shapeType === "fabric") {
         const stepNumber = this.placedBoxes.length + 1;
         const boxRecord = {
             x: rx, y: ry, z: rz, l: rl, h: rh, w: rw,
-            weight: p.unitWeight, stackable: p.stackable
+            weight: p.unitWeight, stackable: p.stackable,
+            stopRank: stopRanks.get(p.stop)
         };
         this.placedBoxes.push(boxRecord);
         this.insertSpatialBox(boxRecord);
@@ -824,7 +933,7 @@ if (shapeType === "fabric") {
         for (let idx = 0; idx < pool.length; idx++) {
             const p = pool[idx];
             if (p.rem <= 0) continue;
-            if (enforcePayload && totalPlacedWeight + p.unitWeight > spec.payload * 1.05) continue;
+            if (enforcePayload && totalPlacedWeight + p.unitWeight > spec.payload + 0.001) continue;
 
             const canAlongX = (fabricMode !== "alongZ" && fabricMode !== "squareZ") &&
                 (p.rollL <= remLen + 0.001 && p.rollD <= CW + 0.001) &&
@@ -862,23 +971,32 @@ if (shapeType === "fabric") {
                     }
                 }
             }
+        }
 
-            const canAlongZ = (fabricMode === "alongZ" || fabricMode === "squareZ") &&
-                (p.rotMode !== "locked") && (p.rollL <= CW + 0.001 && p.rollD <= remLen + 0.001) &&
+        // Crosswise: always in the crosswise modes; in 'auto' only once no roll fits lengthwise any more,
+        // to use the pocket left between the last lengthwise bay and the doors.
+        const tryCrosswise = (fabricMode === "alongZ" || fabricMode === "squareZ") || (fabricMode === "auto" && !bestChoice);
+        for (let idx = 0; tryCrosswise && idx < pool.length; idx++) {
+            const p = pool[idx];
+            if (p.rem <= 0) continue;
+            if (enforcePayload && totalPlacedWeight + p.unitWeight > spec.payload + 0.001) continue;
+
+            const canAlongZ = p.rotMode !== "locked" && (p.rollL <= CW + 0.001 && p.rollD <= remLen + 0.001) &&
                 (!doorOpts || !doorOpts.enforce || (p.rollL <= doorOpts.doorW + 0.001 && p.rollL <= doorOpts.doorH + 0.001));
 
             if (canAlongZ) {
                 const inDoor = (doorOpts && doorOpts.enforce && curX + p.rollD > CL - doorOpts.headerZone);
                 const effH = inDoor ? Math.min(CH, doorOpts.doorH) : CH;
-                const kLim = Math.max(0, Math.floor((effH + 0.002) / p.rollD));
+                let kLim = Math.max(0, Math.floor((effH + 0.002) / p.rollD));
+                if (p.floorOnly || !p.stackable) kLim = Math.min(kLim, 1);
+                else if (p.maxLayers > 0) kLim = Math.min(kLim, p.maxLayers);
                 const nColsZ = Math.floor((CW + 0.002) / p.rollL);
                 const bayCap = nColsZ * kLim;
                 if (bayCap > 0) {
                     const effCount = Math.min(p.rem, bayCap);
                     const score = (effCount * p.rollVol) / p.rollD;
                     const isFullOwn = (p.rem >= bayCap);
-                    const preferZ = (fabricMode === "alongZ" || fabricMode === "squareZ") || !canAlongX;
-                    if (preferZ && (!bestChoice || score > bestChoice.score + 1e-5)) {
+                    if (!bestChoice || score > bestChoice.score + 1e-5) {
                         bestChoice = { p, axis: "Z", bayLen: p.rollD, kLim, nColsZ, bayCap, score, isFullOwn };
                     }
                 }
@@ -889,7 +1007,7 @@ if (shapeType === "fabric") {
 
         const p = bestChoice.p;
         if (bestChoice.axis === "X") {
-            const bayCircles = []; // { cy, cz, r } in container (Y, Z) cross-section
+            const bayCircles = []; // { cy, cz, r, stackable } in container (Y, Z) cross-section
             let maxFloorEndZ = -CW / 2;
             let lastFullTopY = 0;
             let bayRollsPlaced = 0;
@@ -899,7 +1017,7 @@ if (shapeType === "fabric") {
                     const b = bayCircles[i];
                     const dy = cy - b.cy;
                     const dz = cz - b.cz;
-                    if (dy * dy + dz * dz < (r + b.r - 0.005) * (r + b.r - 0.005)) return true;
+                    if (dy * dy + dz * dz < (r + b.r - 0.002) * (r + b.r - 0.002)) return true;
                 }
                 return false;
             };
@@ -934,13 +1052,13 @@ if (shapeType === "fabric") {
                 let rowPlaced = 0;
                 for (let c = 0; c < nCols; c++) {
                     if (p.rem <= 0) break;
-                    if (enforcePayload && totalPlacedWeight + p.unitWeight > spec.payload * 1.05) {
+                    if (enforcePayload && totalPlacedWeight + p.unitWeight > spec.payload + 0.001) {
                         hitPayloadLimit = true;
                         break;
                     }
                     const rz = Math.round((-CW / 2 + zOffset + c * p.rollD) * 1000) / 1000;
                     recordPoolRoll(p, curX, ry, rz, p.rollL, p.rollD, p.rollD, true);
-                    bayCircles.push({ cy: ry + p.rollD / 2, cz: rz + p.rollD / 2, r: p.rollD / 2 });
+                    bayCircles.push({ cy: ry + p.rollD / 2, cz: rz + p.rollD / 2, r: p.rollD / 2, stackable: p.stackable });
                     if (k === 0 && rz + p.rollD > maxFloorEndZ) maxFloorEndZ = rz + p.rollD;
                     bayRollsPlaced++;
                     rowPlaced++;
@@ -962,7 +1080,7 @@ if (shapeType === "fabric") {
                         if (mp.rem <= 0) continue;
                         if (mp.rollL > bestChoice.bayLen + 0.002) continue;
                         while (mp.rem > 0 && maxFloorEndZ + mp.rollD <= CW / 2 + 0.002) {
-                            if (enforcePayload && totalPlacedWeight + mp.unitWeight > spec.payload * 1.05) {
+                            if (enforcePayload && totalPlacedWeight + mp.unitWeight > spec.payload + 0.001) {
                                 hitPayloadLimit = true;
                                 break;
                             }
@@ -971,7 +1089,7 @@ if (shapeType === "fabric") {
                             const cz = rz + mp.rollD / 2;
                             if (!hasCrossSectionOverlap(cy, cz, mp.rollD / 2)) {
                                 recordPoolRoll(mp, curX, 0, rz, mp.rollL, mp.rollD, mp.rollD, true);
-                                bayCircles.push({ cy, cz, r: mp.rollD / 2 });
+                                bayCircles.push({ cy, cz, r: mp.rollD / 2, stackable: mp.stackable });
                                 maxFloorEndZ = Math.round((rz + mp.rollD) * 1000) / 1000;
                             } else {
                                 break;
@@ -981,27 +1099,36 @@ if (shapeType === "fabric") {
                 }
 
                 // 2) Gravity-drop fill: place remaining compatible SKUs at the lowest supported Y across Z (0 floating, 0 vertical gaps)
+                // Lowers a roll straight down at rz until it touches the floor or the round surface of a roll below.
+                // Returns Infinity when it would press on (or lean against) a non-stackable roll.
                 const getDropY = (rz, d) => {
+                    const r = d / 2;
+                    const cz = rz + r;
                     let y = 0;
-                    const z0 = rz + 0.015;
-                    const z1 = rz + d - 0.015;
                     for (let i = 0; i < bayCircles.length; i++) {
                         const b = bayCircles[i];
-                        if (b.cz + b.r > z0 && b.cz - b.r < z1) {
-                            const top = b.cy + b.r;
-                            if (top > y) y = top;
-                        }
+                        const reach = r + b.r;
+                        const dz = cz - b.cz;
+                        if (Math.abs(dz) >= reach - 0.001) continue;
+                        y = Math.max(y, b.cy + Math.sqrt(reach * reach - dz * dz) - r);
                     }
-                    return Math.round(y * 1000) / 1000;
+                    y = Math.ceil(y * 1000 - 0.01) / 1000;
+                    if (y <= 0.002) return y;
+                    for (let i = 0; i < bayCircles.length; i++) {
+                        const b = bayCircles[i];
+                        if (!b.stackable && b.cy < y + r - 0.005 &&
+                            Math.hypot(y + r - b.cy, cz - b.cz) <= r + b.r + 0.035) return Infinity;
+                    }
+                    return y;
                 };
 
                 while (!hitPayloadLimit) {
-                    let bestSlot = null; // { mp, ry, rz }
+                    let bestSlot = null; // { mp, ry, rz, stable }
                     for (let mIdx = 0; mIdx < pool.length; mIdx++) {
                         const mp = pool[mIdx];
                         if (mp.rem <= 0 || mp.floorOnly) continue;
                         if (mp.rollL > bestChoice.bayLen + 0.002) continue;
-                        if (enforcePayload && totalPlacedWeight + mp.unitWeight > spec.payload * 1.05) continue;
+                        if (enforcePayload && totalPlacedWeight + mp.unitWeight > spec.payload + 0.001) continue;
 
                         const nCols = Math.floor((CW + 0.002) / mp.rollD);
                         const zOffsets = isStaggered ? [0, mp.rollD / 2] : [0];
@@ -1012,14 +1139,18 @@ if (shapeType === "fabric") {
                                 const rz = Math.round((-CW / 2 + zOff + c * mp.rollD) * 1000) / 1000;
                                 const ry = getDropY(rz, mp.rollD);
                                 if (ry + mp.rollD > bayMaxH + 0.001) continue;
+                                // A roll held on both sides always wins over one that could still roll away
+                                const stable = isRollSupportedInBay(ry, rz, mp.rollD);
+                                if (bestSlot && bestSlot.stable && !stable) continue;
                                 const lenMatch = (mp.rollL >= bestChoice.bayLen - 0.18) ? 1 : 0;
                                 const bestLenMatch = bestSlot ? ((bestSlot.mp.rollL >= bestChoice.bayLen - 0.18) ? 1 : 0) : 0;
                                 const betterByMatch = (lenMatch > bestLenMatch) && (ry <= bestSlot?.ry + 0.35);
                                 const sameMatch = (lenMatch === bestLenMatch);
                                 if (!bestSlot ||
+                                    (stable && !bestSlot.stable) ||
                                     betterByMatch ||
                                     (sameMatch && (ry < bestSlot.ry - 0.005 || (Math.abs(ry - bestSlot.ry) <= 0.005 && (mp.rollL > bestSlot.mp.rollL + 0.02 || (Math.abs(mp.rollL - bestSlot.mp.rollL) <= 0.02 && mp.rollVol > bestSlot.mp.rollVol)))))) {
-                                    bestSlot = { mp, ry, rz };
+                                    bestSlot = { mp, ry, rz, stable };
                                 }
                             }
                         }
@@ -1027,7 +1158,7 @@ if (shapeType === "fabric") {
                     if (!bestSlot) break;
                     const { mp, ry, rz } = bestSlot;
                     recordPoolRoll(mp, curX, ry, rz, mp.rollL, mp.rollD, mp.rollD, true);
-                    bayCircles.push({ cy: ry + mp.rollD / 2, cz: rz + mp.rollD / 2, r: mp.rollD / 2 });
+                    bayCircles.push({ cy: ry + mp.rollD / 2, cz: rz + mp.rollD / 2, r: mp.rollD / 2, stackable: mp.stackable });
                 }
             }
 
@@ -1038,7 +1169,7 @@ if (shapeType === "fabric") {
                 const rx = curX;
                 if (rx + p.rollD > CL + 0.001) continue;
                 for (let c = 0; c < bestChoice.nColsZ && p.rem > 0; c++) {
-                    if (enforcePayload && totalPlacedWeight + p.unitWeight > spec.payload * 1.05) {
+                    if (enforcePayload && totalPlacedWeight + p.unitWeight > spec.payload + 0.001) {
                         hitPayloadLimit = true;
                         break;
                     }
@@ -1061,13 +1192,14 @@ if (shapeType === "fabric") {
     continue;
 }
 
-            const primaryOri = { l: baseL, h: baseH, w: baseW, isPrimary: true };
-            const rotOri = { l: baseW, h: baseH, w: baseL, isPrimary: false };
+            // 'bit' identifies the orientation in each candidate point's "can never fit here" memo
+            const primaryOri = { l: baseL, h: baseH, w: baseW, isPrimary: true, bit: 1 };
+            const rotOri = { l: baseW, h: baseH, w: baseL, isPrimary: false, bit: 2 };
             const extra3DOris = (rotMode === 'all' || rotMode === '3d') ? [
-                { l: baseL, h: baseW, w: baseH, isPrimary: false },
-                { l: baseW, h: baseL, w: baseH, isPrimary: false },
-                { l: baseH, h: baseL, w: baseW, isPrimary: false },
-                { l: baseH, h: baseW, w: baseL, isPrimary: false }
+                { l: baseL, h: baseW, w: baseH, isPrimary: false, bit: 4 },
+                { l: baseW, h: baseL, w: baseH, isPrimary: false, bit: 8 },
+                { l: baseH, h: baseL, w: baseW, isPrimary: false, bit: 16 },
+                { l: baseH, h: baseW, w: baseL, isPrimary: false, bit: 32 }
             ] : [];
 
             const plan = this.computeWidthStripPlan(baseL, baseW, CW, rotMode);
@@ -1133,7 +1265,7 @@ if (shapeType === "fabric") {
             };
 
             const commitPlacement = (pt, ori, ptIndex) => {
-                this.doRecordBoxData(pt, ori, color, item, shapeType, unitWeight, stackable, CL, CW, CH, candidatePoints, ptIndex, boxMeshesData, bandInfo);
+                this.doRecordBoxData(pt, ori, color, item, shapeType, unitWeight, stackable, CL, CW, CH, candidatePoints, ptIndex, boxMeshesData, bandInfo, rules.stopRank);
                 if (!ori.isPrimary) rotatedCount++;
                 if (pt.x + ori.l > maxX) maxX = pt.x + ori.l;
                 placedCount++;
@@ -1145,14 +1277,26 @@ if (shapeType === "fabric") {
                 cogSumZ += (pt.z + ori.w / 2) * unitWeight;
             };
 
+            // Placed boxes never move, so a point that collides or is out of bounds for one orientation
+            // stays that way for the rest of this SKU. Only a missing support can still be filled in later.
+            const tryPoint = (pt, ori) => {
+                if (pt.memoSku !== itemIdx) {
+                    pt.memoSku = itemIdx;
+                    pt.deadOris = 0;
+                }
+                if (pt.deadOris & ori.bit) return false;
+                if (this.canPlaceBox(pt, ori, CL, CW, CH, floorOnly, totalPlacedWeight, unitWeight, spec, enforcePayload, doorOpts, rules)) return true;
+                if (this._lastFailPermanent) pt.deadOris |= ori.bit;
+                return false;
+            };
+
             while (placedCount < qty) {
-                if (enforcePayload && totalPlacedWeight + unitWeight > spec.payload * 1.05) {
+                if (enforcePayload && totalPlacedWeight + unitWeight > spec.payload + 0.001) {
                     hitPayloadLimit = true;
                     break;
                 }
 
                 let placedThisBox = false;
-                this.sortCandidatePoints(candidatePoints);
 
                 // PASS 1: Strict canonical Z-lane & band orientation discipline (eliminates intra-SKU gaps & lane drops)
                 // For 'door' priority items, keep them in the front door zone (x >= doorZoneMinX) before falling back in Pass 2.
@@ -1163,7 +1307,7 @@ if (shapeType === "fabric") {
                     if (!lane) continue;
 
                     const ori = lane.ori;
-                    if (this.canPlaceBox(pt, ori, CL, CW, CH, floorOnly, totalPlacedWeight, unitWeight, spec, enforcePayload, doorOpts)) {
+                    if (tryPoint(pt, ori)) {
                         commitPlacement(pt, ori, i);
                         placedThisBox = true;
                         break;
@@ -1192,7 +1336,7 @@ if (shapeType === "fabric") {
 
                         for (let j = 0; j < oris.length; j++) {
                             const ori = oris[j];
-                            if (this.canPlaceBox(pt, ori, CL, CW, CH, floorOnly, totalPlacedWeight, unitWeight, spec, enforcePayload, doorOpts)) {
+                            if (tryPoint(pt, ori)) {
                                 commitPlacement(pt, ori, i);
                                 placedThisBox = true;
                                 break;
@@ -1225,8 +1369,14 @@ if (shapeType === "fabric") {
 
         if (totalPlacedWeight > 0) {
             const ratioX = avgX / spec.l;
-            if (ratioX > 0.62) cogText = 'Lệch về phía cửa cont';
-            else if (ratioX < 0.38) cogText = 'Lệch về phía đầu cont';
+            const warnings = [];
+            if (ratioX > 0.62) warnings.push('Lệch về phía cửa cont');
+            else if (ratioX < 0.38) warnings.push('Lệch về phía đầu cont');
+            // Sideways: more than 5% of the container width off the centreline (left/right as seen from the doors)
+            if (Math.abs(avgZ) > spec.w * 0.05) {
+                warnings.push(`Lệch ${avgZ > 0 ? 'trái' : 'phải'} ${Math.round(Math.abs(avgZ) * 100)}cm (nhìn từ cửa)`);
+            }
+            if (warnings.length > 0) cogText = warnings.join(' • ');
         }
 
         return {
@@ -1257,13 +1407,14 @@ if (shapeType === "fabric") {
         };
     }
 
-    doRecordBoxData(pt, ori, color, item, shapeType, unitWeight, stackable, CL, CW, CH, candidatePoints, ptIndex, boxMeshesData, bandInfo = null) {
+    doRecordBoxData(pt, ori, color, item, shapeType, unitWeight, stackable, CL, CW, CH, candidatePoints, ptIndex, boxMeshesData, bandInfo = null, stopRank = 0) {
         const stepNumber = this.placedBoxes.length + 1;
         const boxRecord = {
             x: pt.x, y: pt.y, z: pt.z,
             l: ori.l, h: ori.h, w: ori.w,
             weight: unitWeight,
-            stackable: stackable
+            stackable: stackable,
+            stopRank: stopRank
         };
         this.placedBoxes.push(boxRecord);
         this.insertSpatialBox(boxRecord);
@@ -1350,15 +1501,15 @@ if (shapeType === "fabric") {
     getCandidateBoxes(x, y, z, l, h, w) {
         if (!this._spatialGrid) return this.placedBoxes;
         const keys = this.getSpatialKeys(x, y, z, l, h, w);
-        const seen = new Set();
+        const stamp = this._queryStamp = (this._queryStamp || 0) + 1;
         const result = [];
         for (let i = 0; i < keys.length; i++) {
             const bucket = this._spatialGrid.get(keys[i]);
             if (!bucket) continue;
             for (let j = 0; j < bucket.length; j++) {
                 const box = bucket[j];
-                if (!seen.has(box)) {
-                    seen.add(box);
+                if (box._stamp !== stamp) {
+                    box._stamp = stamp;
                     result.push(box);
                 }
             }
@@ -1384,16 +1535,33 @@ if (shapeType === "fabric") {
         return false;
     }
 
+    // True when cargo of a deeper stop (unloaded later) stands between this position and the doors
+    isTrappedByEarlierStop(pt, ori, CL, stopRank) {
+        const frontX = pt.x + ori.l;
+        if (frontX >= CL) return false;
+        const candidates = this.getCandidateBoxes(frontX, pt.y, pt.z, CL - frontX, ori.h, ori.w);
+        for (let i = 0; i < candidates.length; i++) {
+            const b = candidates[i];
+            if (b.stopRank < stopRank && b.x >= frontX - 0.003 &&
+                Math.min(pt.y + ori.h, b.y + b.h) - Math.max(pt.y, b.y) > 0.01 &&
+                Math.min(pt.z + ori.w, b.z + b.w) - Math.max(pt.z, b.z) > 0.01) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Helper: Validates if a box can physically be placed at pt with given orientation
     // floorOnly=true restricts this item to floor (y=0); stackable (on placed boxes) prevents other items from stacking on top.
-    canPlaceBox(pt, ori, CL, CW, CH, floorOnly, totalPlacedWeight, unitWeight, spec, enforcePayload = false, doorOpts = null) {
+    canPlaceBox(pt, ori, CL, CW, CH, floorOnly, totalPlacedWeight, unitWeight, spec, enforcePayload = false, doorOpts = null, rules = null) {
+        this._lastFailPermanent = true; // every rejection below is final for this point, except a missing support
         if (pt.x + ori.l > CL + 0.001) return false;
         if (pt.y + ori.h > CH + 0.001) return false;
         if (pt.z + ori.w > CW / 2 + 0.001) return false;
         if (pt.z < -CW / 2 - 0.001) return false;
 
         if (floorOnly && pt.y > 0.002) return false;
-        if (enforcePayload && totalPlacedWeight + unitWeight > spec.payload * 1.05) return false;
+        if (enforcePayload && totalPlacedWeight + unitWeight > spec.payload + 0.001) return false;
 
         // ISO Doorway Clearance check:
         // 1) Any single unit must physically fit through doorW × doorH opening
@@ -1404,8 +1572,12 @@ if (shapeType === "fabric") {
         }
 
         if (this.checkCollision(pt.x, pt.y, pt.z, ori.l, ori.h, ori.w)) return false;
-        if (!this.isSupported(pt.x, pt.y, pt.z, ori.l, ori.h, ori.w)) return false;
+        if (!this.isSupported(pt.x, pt.y, pt.z, ori.l, ori.h, ori.w, unitWeight, rules ? rules.maxWeightRatio : 0)) {
+            this._lastFailPermanent = false;
+            return false;
+        }
         if (this.hasOverheadMicroLip(pt.x, pt.y, pt.z, ori.l, ori.h, ori.w, CH)) return false;
+        if (rules && rules.strictStops && this.isTrappedByEarlierStop(pt, ori, CL, rules.stopRank)) return false;
 
         return true;
     }
@@ -1439,7 +1611,7 @@ if (shapeType === "fabric") {
     }
 
     // Physical support check: box at y > 0 must rest securely on floor or boxes below ("Gối đầu" vững chắc, triệt tiêu khe hở khoảng trống)
-    isSupported(x, y, z, l, h, w) {
+    isSupported(x, y, z, l, h, w, weight = 0, maxWeightRatio = 0) {
         if (y <= 0.002) return true; // Sits directly on container floor
 
         let supportedArea = 0;
@@ -1454,15 +1626,14 @@ if (shapeType === "fabric") {
             const b = candidates[i];
             // Check if top of box b matches y
             if (Math.abs((b.y + b.h) - y) < eps) {
-                // If box below is explicitly non-stackable, cannot place on it
-                if (b.stackable === false) {
-                    return false;
-                }
-
-                // Overlap rectangle in X-Z plane
+                // Overlap rectangle in X-Z plane (the spatial grid also returns mere neighbours)
                 const overlapX = Math.max(0, Math.min(x + l, b.x + b.l) - Math.max(x, b.x));
                 const overlapZ = Math.max(0, Math.min(z + w, b.z + b.w) - Math.max(z, b.z));
                 if (overlapX > 0.005 && overlapZ > 0.005) {
+                    // If box below is explicitly non-stackable, cannot place on it
+                    if (b.stackable === false) return false;
+                    // 'Stability' algorithm: never rest a carton on one clearly lighter (weight 0 = unknown)
+                    if (maxWeightRatio > 0 && b.weight > 0 && weight > b.weight * maxWeightRatio) return false;
                     supportedArea += (overlapX * overlapZ);
                     if (b.x + b.l > maxSupportX) maxSupportX = b.x + b.l;
                     if (b.x < minSupportX) minSupportX = b.x;
@@ -1499,16 +1670,28 @@ if (shapeType === "fabric") {
         const snapX = Math.round(x * 1000) / 1000;
         const snapY = Math.round(y * 1000) / 1000;
         const snapZ = Math.round(z * 1000) / 1000;
+        const np = this.makeCandidatePoint(snapX, snapY, snapZ);
 
-        for (let i = 0; i < pts.length; i++) {
-            if (Math.abs(pts[i].x - snapX) < 0.005 &&
-                Math.abs(pts[i].y - snapY) < 0.005 &&
-                Math.abs(pts[i].z - snapZ) < 0.005) {
+        // pts is sorted, so near-duplicates (< 5mm) can only sit in the adjacent X-buckets
+        let lo = 0;
+        let hi = pts.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (pts[mid].qx < np.qx - 1) lo = mid + 1;
+            else hi = mid;
+        }
+        let insertAt = lo;
+        for (let i = lo; i < pts.length && pts[i].qx <= np.qx + 1; i++) {
+            const p = pts[i];
+            if (Math.abs(p.x - snapX) < 0.005 &&
+                Math.abs(p.y - snapY) < 0.005 &&
+                Math.abs(p.z - snapZ) < 0.005) {
                 return;
             }
+            if (this.compareCandidatePoints(p, np) <= 0) insertAt = i + 1;
         }
 
-        pts.push({ x: snapX, y: snapY, z: snapZ });
+        pts.splice(insertAt, 0, np);
     }
 
     generateCandidatePointsForBox(pts, x, y, z, l, h, w, CL, CW, CH, bandInfo = null) {
@@ -1543,18 +1726,15 @@ if (shapeType === "fabric") {
         }
     }
 
-    sortCandidatePoints(pts) {
-        // Strictly transitive weak ordering: 5mm X-buckets -> 5mm Y-buckets -> Z left-to-right.
-        // Prevents non-transitive comparator cycles from scrambling TimSort and leaving mid-block gaps.
-        pts.sort((a, b) => {
-            const qxA = Math.round(a.x * 200);
-            const qxB = Math.round(b.x * 200);
-            if (qxA !== qxB) return qxA - qxB;
-            const qyA = Math.round(a.y * 200);
-            const qyB = Math.round(b.y * 200);
-            if (qyA !== qyB) return qyA - qyB;
-            return a.z - b.z;
-        });
+    makeCandidatePoint(x, y, z) {
+        return { x, y, z, qx: Math.round(x * 200), qy: Math.round(y * 200), memoSku: -1, deadOris: 0 };
+    }
+
+    // Fill order: 5mm X-buckets -> 5mm Y-buckets -> Z left-to-right (strictly transitive).
+    compareCandidatePoints(a, b) {
+        if (a.qx !== b.qx) return a.qx - b.qx;
+        if (a.qy !== b.qy) return a.qy - b.qy;
+        return a.z - b.z;
     }
 
     checkCollision(x, y, z, l, h, w) {
@@ -1741,17 +1921,26 @@ if (shapeType === "fabric") {
         return this.showCog;
     }
 
+    // A box is shown when it is already loaded at the current step AND lies below the height section
+    updateBoxVisibility() {
+        const spec = this.containerSpecs[this.currentEquipment];
+        const maxTop = (this.heightCut < 0.999 && spec) ? spec.h * this.heightCut + 1 / this.scale : Infinity;
+        for (let i = 0; i < this.boxMeshes.length; i++) {
+            const b = this.boxMeshes[i];
+            const isVisible = (b.step <= this.currentStep) && (b.y + b.h <= maxTop);
+            b.mesh.visible = isVisible;
+            if (b.edgeLines) b.edgeLines.visible = isVisible;
+        }
+    }
+
     // ===== Step-by-Step Playback Controls =====
     setPlaybackStep(step) {
         this.currentStep = Math.max(0, Math.min(step, this.totalSteps));
+        this.updateBoxVisibility();
 
         let currentItem = null;
         for (let i = 0; i < this.boxMeshes.length; i++) {
             const b = this.boxMeshes[i];
-            const isVisible = (b.step <= this.currentStep);
-            b.mesh.visible = isVisible;
-            if (b.edgeLines) b.edgeLines.visible = isVisible;
-
             if (b.step === this.currentStep) {
                 currentItem = b;
             }
@@ -1978,9 +2167,12 @@ if (shapeType === "fabric") {
         const prevCamPos = this.camera ? this.camera.position.clone() : null;
         const prevTarget = this.controls ? this.controls.target.clone() : null;
 
+        const prevHeightCut = this.heightCut;
+        this.heightCut = 1.0; // the snapshot always shows the full load
         this.showContainer(contIndex);
         this.setCameraImmediate('door');
         const img = this.canvas.toDataURL('image/jpeg', 0.92);
+        this.heightCut = prevHeightCut;
 
         this.showContainer(prevIdx);
         if (prevCamPos && this.camera) this.camera.position.copy(prevCamPos);
@@ -2097,6 +2289,8 @@ if (shapeType === "fabric") {
         const prevHeightCut = this.heightCut;
         const canCaptureImg = !!(this.canvas && this.renderer && typeof this.canvas.toDataURL === 'function');
 
+        if (canCaptureImg) this.heightCut = 1.0; // report images always show the full load
+
         const reportContainers = [];
         for (let idx = 0; idx < this.multiContainerData.length; idx++) {
             const cont = this.multiContainerData[idx];
@@ -2104,9 +2298,6 @@ if (shapeType === "fabric") {
 
             if (canCaptureImg) {
                 this.showContainer(idx);
-                if (this.heightCut < 0.999) {
-                    this.setHeightCut(1.0);
-                }
                 this.setCameraImmediate('isometric');
                 snapshots.isometric = this.canvas.toDataURL('image/jpeg', 0.92);
                 this.setCameraImmediate('top');
@@ -2127,10 +2318,8 @@ if (shapeType === "fabric") {
 
         // Restore previous interactive view state seamlessly
         if (canCaptureImg) {
+            this.heightCut = prevHeightCut;
             this.showContainer(prevIdx);
-            if (prevHeightCut !== undefined && prevHeightCut < 0.999) {
-                this.setHeightCut(prevHeightCut);
-            }
             if (prevCamPos && this.camera) this.camera.position.copy(prevCamPos);
             if (prevTarget && this.controls) {
                 this.controls.target.copy(prevTarget);
@@ -2166,18 +2355,7 @@ if (shapeType === "fabric") {
 
     setHeightCut(percentage) {
         this.heightCut = percentage / 100;
-        if (this.cargoGroup) {
-            const spec = this.containerSpecs[this.currentEquipment];
-            const maxH = spec.h * this.scale;
-            const cutHeight = maxH * this.heightCut;
-
-            this.cargoGroup.children.forEach(child => {
-                if (child.userData && child.userData.y !== undefined) {
-                    const boxTop = (child.userData.y + child.userData.h) * this.scale;
-                    child.visible = boxTop <= cutHeight + 1;
-                }
-            });
-        }
+        this.updateBoxVisibility();
     }
 
     setEquipment(type) {
