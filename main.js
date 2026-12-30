@@ -36,6 +36,124 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 4000);
     }
 
+    // ===== Numbers on screen =====
+    // Vietnamese writes 1.234,5 and English 1,234.5. Calculations use plain JS numbers; only what is shown is formatted.
+    const isCommaDecimal = () => document.documentElement.lang !== 'en';
+    const numLocale = () => (isCommaDecimal() ? 'vi-VN' : 'en-US');
+
+    // Fixed decimals. Without "decimals", a text keeps the decimals it has ("63.40" -> 63,40) and a number shows up to 3
+    function fmtNum(value, decimals) {
+        const n = parseFloat(value);
+        if (!isFinite(n)) return String(value ?? '');
+        if (decimals === undefined && typeof value === 'number') return fmtUpTo(n, 3);
+        const digits = decimals ?? (value.split('.')[1] || '').length;
+        return n.toLocaleString(numLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    }
+
+    // At most maxDecimals, without trailing zeros
+    function fmtUpTo(value, maxDecimals) {
+        return value.toLocaleString(numLocale(), { maximumFractionDigits: maxDecimals });
+    }
+
+    // Constant texts are written the Vietnamese way; English swaps the separators
+    function localText(text) {
+        if (isCommaDecimal()) return text;
+        return text.replace(/\d+(?:[.,]\d+)+/g, num => num.replace(/[.,]/g, c => (c === '.' ? ',' : '.')));
+    }
+
+    function localizeStaticNumbers() {
+        document.querySelectorAll('[data-num-text]').forEach(el => {
+            if (!el.dataset.numText) el.dataset.numText = el.textContent;
+            el.textContent = localText(el.dataset.numText);
+        });
+    }
+
+    // Browsers decide by their own language whether <input type="number"> takes 35,5, and an English one turns it into 355.
+    // So number fields become text fields that show the page's decimal sign, while .value keeps reading and writing
+    // plain numbers ("35.5") exactly like a number field does.
+    const INTEGER_FIELDS = '.cargo-qty, .tbl-qty, .cbm-row-q, .audit-row-lot-qty, .audit-row-sup-qty, #auditContCount';
+    const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    const decimalSign = () => (isCommaDecimal() ? ',' : '.');
+
+    Object.defineProperty(HTMLInputElement.prototype, 'value', {
+        ...nativeValue,
+        get() {
+            const shown = nativeValue.get.call(this);
+            return this.dataset.num ? shown.replace(',', '.') : shown;
+        },
+        set(v) {
+            nativeValue.set.call(this, this.dataset.num ? String(v ?? '').replace('.', decimalSign()) : v);
+        }
+    });
+
+    function upgradeNumberInputs(root) {
+        root.querySelectorAll('input[type="number"]').forEach(input => {
+            const plain = input.value;
+            const isInteger = input.matches(INTEGER_FIELDS);
+            input.type = 'text';
+            input.inputMode = isInteger ? 'numeric' : 'decimal';
+            input.autocomplete = 'off';
+            input.dataset.num = isInteger ? 'int' : 'dec';
+            input.value = plain;
+        });
+    }
+
+    // What was typed or pasted -> the same number with the page's decimal sign
+    function cleanNumberText(text, isInteger, isTyped) {
+        const sign = decimalSign();
+        const minus = text.trim().startsWith('-') ? '-' : '';
+        const s = text.replace(/[^\d.,]/g, '');
+        const last = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+        if (last < 0) return minus + s;
+        const digits = (part) => part.replace(/[.,]/g, '');
+        if (isTyped) {
+            if (isInteger) return minus + digits(s); // 1.200 typed as a quantity is 1200
+            const first = s.search(/[.,]/);
+            return minus + s.slice(0, first) + sign + digits(s.slice(first)); // a second decimal sign is ignored
+        }
+        const kinds = new Set(s.match(/[.,]/g));
+        const isGrouped = kinds.size === 1 && /^[1-9]\d{0,2}([.,]\d{3})+$/.test(s) &&
+            (isInteger || !s.includes(sign) || s.indexOf(sign) !== last);
+        if (isGrouped) return minus + digits(s);
+        return minus + digits(s.slice(0, last)) + (isInteger ? '' : sign + s.slice(last + 1));
+    }
+
+    // Capture phase: the field is tidy before any calculation listens to it
+    document.addEventListener('input', (e) => {
+        const input = e.target;
+        if (!(input instanceof HTMLInputElement) || !input.dataset.num) return;
+        const shown = nativeValue.get.call(input);
+        const isTyped = /^(insertText|insertCompositionText|delete)/.test(e.inputType || '');
+        const clean = cleanNumberText(shown, input.dataset.num === 'int', isTyped);
+        if (clean === shown) return;
+        const fromEnd = shown.length - (input.selectionEnd ?? shown.length);
+        nativeValue.set.call(input, clean);
+        if (document.activeElement === input) {
+            const caret = Math.max(0, clean.length - fromEnd);
+            input.setSelectionRange(caret, caret);
+        }
+    }, true);
+
+    // Arrow keys keep stepping the number as in a number field
+    document.addEventListener('keydown', (e) => {
+        const input = e.target;
+        if (!(input instanceof HTMLInputElement) || !input.dataset.num || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        const step = parseFloat(input.step) || 1;
+        const limit = (name, none) => { const v = parseFloat(input.getAttribute(name)); return isNaN(v) ? none : v; };
+        const next = (parseFloat(input.value) || 0) + (e.key === 'ArrowUp' ? step : -step);
+        input.value = parseFloat(Math.min(limit('max', Infinity), Math.max(limit('min', -Infinity), next)).toFixed(4));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    upgradeNumberInputs(document);
+    localizeStaticNumbers();
+    new MutationObserver((records) => {
+        records.forEach(r => r.addedNodes.forEach(node => {
+            if (node.nodeType === Node.ELEMENT_NODE) upgradeNumberInputs(node);
+        }));
+    }).observe(document.body, { childList: true, subtree: true });
+
     // Names, notes and stops come from the user or from Excel: escape them wherever they are written into HTML
     function escapeHtml(text) {
         return String(text ?? '').replace(/[&<>"']/g, c => ({
@@ -57,9 +175,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // 2. Equipment Specifications Data (including ISO door clearances)
     const equipmentData = {
         '20dc': {
-            dimStr: '5.898m × 2.352m × 2.393m',
-            doorStr: '2.340m × 2.280m',
-            payload: '28,200 kg',
+            dimStr: '5,898m × 2,352m × 2,393m',
+            doorStr: '2,340m × 2,280m',
+            payload: '28.200 kg',
             label: "20' Dry Container (20DC)",
             maxVol: 33.2,
             usableVol: 28.5,
@@ -70,9 +188,9 @@ document.addEventListener('DOMContentLoaded', () => {
             doorH: 2.280
         },
         '40dc': {
-            dimStr: '12.032m × 2.352m × 2.393m',
-            doorStr: '2.340m × 2.280m',
-            payload: '26,680 kg',
+            dimStr: '12,032m × 2,352m × 2,393m',
+            doorStr: '2,340m × 2,280m',
+            payload: '26.680 kg',
             label: "40' Dry Container (40DC)",
             maxVol: 67.7,
             usableVol: 59.0,
@@ -83,9 +201,9 @@ document.addEventListener('DOMContentLoaded', () => {
             doorH: 2.280
         },
         '40hc': {
-            dimStr: '12.032m × 2.352m × 2.698m',
-            doorStr: '2.340m × 2.585m',
-            payload: '26,460 kg',
+            dimStr: '12,032m × 2,352m × 2,698m',
+            doorStr: '2,340m × 2,585m',
+            payload: '26.460 kg',
             label: "40' High Cube (40HC)",
             maxVol: 76.3,
             usableVol: 68.5,
@@ -96,9 +214,9 @@ document.addEventListener('DOMContentLoaded', () => {
             doorH: 2.585
         },
         '45hc': {
-            dimStr: '13.556m × 2.352m × 2.698m',
-            doorStr: '2.340m × 2.585m',
-            payload: '27,800 kg',
+            dimStr: '13,556m × 2,352m × 2,698m',
+            doorStr: '2,340m × 2,585m',
+            payload: '27.800 kg',
             label: "45' High Cube (45HC)",
             maxVol: 86.0,
             usableVol: 76.5,
@@ -109,9 +227,9 @@ document.addEventListener('DOMContentLoaded', () => {
             doorH: 2.585
         },
         'custom': {
-            dimStr: '6.000m × 2.400m × 2.400m',
-            doorStr: '2.340m × 2.290m',
-            payload: '20,000 kg',
+            dimStr: '6,000m × 2,400m × 2,400m',
+            doorStr: '2,340m × 2,290m',
+            payload: '20.000 kg',
             label: 'Tùy chỉnh / Custom Space',
             maxVol: 34.5,
             usableVol: 30.0,
@@ -161,13 +279,13 @@ document.addEventListener('DOMContentLoaded', () => {
     function updateEffectiveDimsUI() {
         const data = equipmentData[selectedEquipment] || equipmentData['40hc'];
         const opts = getPackingOptions();
-        if (marginLVal) marginLVal.textContent = `${opts.marginL}%`;
-        if (marginWVal) marginWVal.textContent = `${opts.marginW}%`;
-        if (marginHVal) marginHVal.textContent = `${opts.marginH}%`;
+        if (marginLVal) marginLVal.textContent = `${fmtNum(opts.marginL)}%`;
+        if (marginWVal) marginWVal.textContent = `${fmtNum(opts.marginW)}%`;
+        if (marginHVal) marginHVal.textContent = `${fmtNum(opts.marginH)}%`;
 
-        const effL = (data.maxL * (1 - opts.marginL / 100)).toFixed(3);
-        const effW = (data.maxW * (1 - opts.marginW / 100)).toFixed(3);
-        const effH = (data.maxH * (1 - opts.marginH / 100)).toFixed(3);
+        const effL = fmtNum(data.maxL * (1 - opts.marginL / 100), 3);
+        const effW = fmtNum(data.maxW * (1 - opts.marginW / 100), 3);
+        const effH = fmtNum(data.maxH * (1 - opts.marginH / 100), 3);
         if (effectiveDimDisplay) {
             const hasMargin = (opts.marginL > 0 || opts.marginW > 0 || opts.marginH > 0);
             effectiveDimDisplay.textContent = hasMargin
@@ -175,7 +293,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 : `Khả dụng: ${effL}m × ${effW}m × ${effH}m (100%)`;
         }
         if (eqDoorDisplay && data.doorStr) {
-            eqDoorDisplay.textContent = data.doorStr;
+            eqDoorDisplay.textContent = localText(data.doorStr);
         }
         // Highlight matching preset chip & sync custom % box when all 3 axes match
         let matchedPreset = false;
@@ -211,6 +329,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // The 3D view and the sticky buttons are shared by two independent tools: the load planner and the supplier audit.
     // Only the tool whose tab is open draws there, each one with its own cargo and its own containers.
     let simTool = 'planner'; // 'planner' | 'audit'
+    let auditNumbersOutdated = false; // the language changed since the verdict was written
     let auditLoad = null; // { items, fleet, algorithm, options } shown by the supplier audit
     window.simulation = simulation;
 
@@ -223,7 +342,9 @@ document.addEventListener('DOMContentLoaded', () => {
         simTool = tool;
         if (tool === 'audit') {
             // Keep the load that belongs to the verdict on screen; before the first audit show the rolls of the table
-            drawAuditLoad(lastAuditReport && auditLoad ? auditLoad : readAuditLoad());
+            if (lastAuditReport && auditNumbersOutdated) runSupplierAudit();
+            else drawAuditLoad(lastAuditReport && auditLoad ? auditLoad : readAuditLoad());
+            auditNumbersOutdated = false;
         } else {
             applyBestFit();
         }
@@ -252,9 +373,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         const data = equipmentData[eqKey];
-        if (eqDimDisplay) eqDimDisplay.textContent = data.dimStr;
-        if (eqDoorDisplay && data.doorStr) eqDoorDisplay.textContent = data.doorStr;
-        if (eqPayloadDisplay) eqPayloadDisplay.textContent = data.payload;
+        if (eqDimDisplay) eqDimDisplay.textContent = localText(data.dimStr);
+        if (eqDoorDisplay && data.doorStr) eqDoorDisplay.textContent = localText(data.doorStr);
+        if (eqPayloadDisplay) eqPayloadDisplay.textContent = localText(data.payload);
         if (simEquipmentLabel) simEquipmentLabel.textContent = data.label;
         updateEffectiveDimsUI();
 
@@ -431,7 +552,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const qty = parseInt(card.querySelector('.cargo-qty')?.value) || 0;
             const cVolSpan = card.querySelector('[id^="totalVol"]');
             const type = card.querySelector('input[type="radio"]:checked')?.value || 'box';
-            if (cVolSpan) cVolSpan.textContent = (cargoUnitCbm(lCm, wCm, hCm, type) * qty).toFixed(3);
+            if (cVolSpan) cVolSpan.textContent = fmtNum(cargoUnitCbm(lCm, wCm, hCm, type) * qty, 3);
         });
 
         if (dimUnitSwitcher) {
@@ -473,8 +594,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const weight = isNaN(rawWt) ? 0 : Math.max(0, rawWt);
 
             const typeVal = card.querySelector('input[type="radio"]:checked')?.value || 'box';
-            const totalWt = (weight * qty).toLocaleString('en-US', { maximumFractionDigits: 1 });
-            const totalVol = (cargoUnitCbm(l, w, h, typeVal) * qty).toFixed(3);
+            const totalWt = (weight * qty).toLocaleString(numLocale(), { maximumFractionDigits: 1 });
+            const totalVol = fmtNum(cargoUnitCbm(l, w, h, typeVal) * qty, 3);
 
             if (totalWeightSpan) totalWeightSpan.textContent = totalWt;
             if (totalVolSpan) totalVolSpan.textContent = totalVol;
@@ -656,8 +777,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const summaryWt = document.getElementById('summaryWeight');
         const summaryItems = document.getElementById('summaryItems');
 
-        if (summaryVol) summaryVol.textContent = `${totalVolume.toFixed(3)} m³`;
-        if (summaryWt) summaryWt.textContent = `${totalWeight.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg`;
+        if (summaryVol) summaryVol.textContent = `${fmtNum(totalVolume, 3)} m³`;
+        if (summaryWt) summaryWt.textContent = `${totalWeight.toLocaleString(numLocale(), { maximumFractionDigits: 1 })} kg`;
         if (summaryItems) summaryItems.textContent = totalItems.toString();
         if (activeSkuCountBadge) {
             activeSkuCountBadge.textContent = `${activeSkus}/${cards.length} mã đang xếp`;
@@ -773,8 +894,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const posVal = card.querySelector('.cargo-position')?.value || 'normal';
             const currentStop = card.dataset.stop || 'Stop 1';
 
-            const totalWt = (wt * qty).toLocaleString('en-US', { maximumFractionDigits: 1 });
-            const totalCbm = (cargoUnitCbm(toCm(l), toCm(w), toCm(h), type) * qty).toFixed(3);
+            const totalWt = (wt * qty).toLocaleString(numLocale(), { maximumFractionDigits: 1 });
+            const totalCbm = fmtNum(cargoUnitCbm(toCm(l), toCm(w), toCm(h), type) * qty, 3);
 
             const tr = document.createElement('tr');
             tr.setAttribute('data-card-id', cardId);
@@ -899,8 +1020,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     const qVal = parseInt(tr.querySelector('.tbl-qty').value) || 0;
                     const wtVal = parseFloat(tr.querySelector('.tbl-weight').value) || 0;
 
-                    tr.querySelector('.tbl-tot-wt').textContent = (wtVal * qVal).toLocaleString('en-US', { maximumFractionDigits: 1 });
-                    tr.querySelector('.tbl-tot-cbm').textContent = (cargoUnitCbm(lVal, wVal, hVal, type) * qVal).toFixed(3);
+                    tr.querySelector('.tbl-tot-wt').textContent = (wtVal * qVal).toLocaleString(numLocale(), { maximumFractionDigits: 1 });
+                    tr.querySelector('.tbl-tot-cbm').textContent = fmtNum(cargoUnitCbm(lVal, wVal, hVal, type) * qVal, 3);
 
                     // Update card's displayed values
                     const cWtSpan = card.querySelector('[id^="totalWeight"]');
@@ -1067,7 +1188,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function evaluateBestFit(cargoItems, algorithm = getSelectedAlgorithm(), options = getPackingOptions()) {
         const isVi = document.documentElement.lang === 'vi';
-        const fmt = (n) => Math.round(n).toLocaleString(isVi ? 'vi-VN' : 'en-US');
+        const fmt = (n) => Math.round(n).toLocaleString(numLocale());
         const highlight = (text) => `<span class="fit-highlight">${text}</span>`;
         const keepCurrent = (msg) => ({ recommended: selectedEquipment, needsAttention: false, msg, numContainers: 1 });
 
@@ -1100,7 +1221,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (misfits.length > 0) {
             const names = misfits.slice(0, 3)
-                .map(it => `${escapeHtml(it.name)} (${[it.length, it.width, it.height].map(v => parseFloat(v.toFixed(1))).join('×')} cm, ${fmt(it.weight)} kg)`)
+                .map(it => `${escapeHtml(it.name)} (${[it.length, it.width, it.height].map(v => fmtUpTo(v, 1)).join('×')} cm, ${fmt(it.weight)} kg)`)
                 .join('; ') + (misfits.length > 3 ? '…' : '');
             misfitMsg += isVi
                 ? `⛔ Không xếp được vào cont tiêu chuẩn nào với thiết lập hiện tại (quá khổ, không lọt cửa hoặc quá nặng): ${highlight(names)}. `
@@ -1138,8 +1259,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 needsAttention: misfitMsg !== '' || overload !== '',
                 numContainers: 1,
                 msg: misfitMsg + (isVi
-                    ? `Đề xuất: ${label} — đã xếp thử vừa đủ ${fmt(stats.placed)} kiện, lấp đầy ${stats.utilization}%, nặng ${fmt(totalWt)} / ${fmt(spec.payload)} kg.`
-                    : `Recommended: ${label} — trial packing placed all ${fmt(stats.placed)} units, ${stats.utilization}% full, ${fmt(totalWt)} / ${fmt(spec.payload)} kg.`) + overload
+                    ? `Đề xuất: ${label} — đã xếp thử vừa đủ ${fmt(stats.placed)} kiện, lấp đầy ${fmtNum(stats.utilization)}%, nặng ${fmt(totalWt)} / ${fmt(spec.payload)} kg.`
+                    : `Recommended: ${label} — trial packing placed all ${fmt(stats.placed)} units, ${fmtNum(stats.utilization)}% full, ${fmt(totalWt)} / ${fmt(spec.payload)} kg.`) + overload
             };
         }
 
@@ -1162,8 +1283,8 @@ document.addEventListener('DOMContentLoaded', () => {
             needsAttention: true,
             numContainers,
             msg: misfitMsg + (isVi
-                ? `⚠️ Lô hàng (${totalVol.toFixed(1)} m³, ${fmt(totalWt)} kg) không xếp vừa 1 container${byWeight ? ' vì vượt tải trọng' : ''}. Cần ${need}.`
-                : `⚠️ This lot (${totalVol.toFixed(1)} m³, ${fmt(totalWt)} kg) does not fit one container${byWeight ? ' because of its weight' : ''}. It needs ${need}.`)
+                ? `⚠️ Lô hàng (${fmtNum(totalVol, 1)} m³, ${fmt(totalWt)} kg) không xếp vừa 1 container${byWeight ? ' vì vượt tải trọng' : ''}. Cần ${need}.`
+                : `⚠️ This lot (${fmtNum(totalVol, 1)} m³, ${fmt(totalWt)} kg) does not fit one container${byWeight ? ' because of its weight' : ''}. It needs ${need}.`)
                 + overloadNote(baseType, numContainers)
         };
     }
@@ -1290,8 +1411,8 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.innerHTML = `
                 ${plan.recommended ? '<span class="fleet-rec-star">⭐ Tối ưu</span>' : ''}
                 <span>${plan.label}</span>
-                <span class="fleet-util-tag">${plan.fleetUtil}%</span>
-                <small style="opacity:0.7;">(${plan.fleetCbm} m³)</small>
+                <span class="fleet-util-tag">${fmtNum(plan.fleetUtil)}%</span>
+                <small style="opacity:0.7;">(${fmtNum(plan.fleetCbm)} m³)</small>
             `;
             btn.addEventListener('click', () => {
                 activeContainers = plan.fleet.slice();
@@ -1300,7 +1421,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     selectedEquipment = activeContainers[0];
                 }
                 triggerLiveSimulation();
-                showToast(`Đã áp dụng tổ hợp ${plan.label} (Lấp đầy tổng ${plan.fleetUtil}%)`);
+                showToast(`Đã áp dụng tổ hợp ${plan.label} (Lấp đầy tổng ${fmtNum(plan.fleetUtil)}%)`);
             });
             smartFleetPills.appendChild(btn);
         });
@@ -1328,7 +1449,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const util = contStats ? contStats.utilization : '0.0';
             const isActive = idx === (simulation ? simulation.activeContainerIdx : 0);
             const overloadMark = isOverloaded(contStats)
-                ? `<span title="Quá tải: ${contStats.weight} / ${contStats.maxPayload} kg">⚠️</span>`
+                ? `<span title="Quá tải: ${fmtNum(contStats.weight)} / ${fmtNum(contStats.maxPayload)} kg">⚠️</span>`
                 : '';
 
             const btn = document.createElement('button');
@@ -1336,7 +1457,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.dataset.contIndex = idx;
             btn.innerHTML = `
                 <span><i class="fas fa-box"></i> Cont ${idx + 1} (${eqKey.toUpperCase()})</span>
-                <span class="cont-tab-badge">${util}%</span>
+                <span class="cont-tab-badge">${fmtNum(util)}%</span>
                 ${overloadMark}
                 ${isEditable && fleet.length > 1 ? `<i class="fas fa-times-circle cont-tab-del" data-del-index="${idx}" title="Xóa Container này"></i>` : ''}
             `;
@@ -1386,7 +1507,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (plans && plans.length > 0) {
                 activeContainers = plans[0].fleet.slice();
                 selectedEquipment = activeContainers[0];
-                showToast(`Đề xuất tối ưu: ${plans[0].label} (Tổng lấp đầy ${plans[0].fleetUtil}%)`);
+                showToast(`Đề xuất tối ưu: ${plans[0].label} (Tổng lấp đầy ${fmtNum(plans[0].fleetUtil)}%)`);
             } else {
                 const eqType = selectedEquipment || '40hc';
                 const needed = simulation.computeOptimalContainerCount(cargoItems, selectedAlgo, eqType, opts);
@@ -1449,14 +1570,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `${result.placed} kiện (Tổng: ${fleetPlaced} / ${fleetReq})`
                 : `${result.placed} / ${fleetReq}`;
         }
-        if (hudVol) hudVol.textContent = `${result.volume} m³ / ${result.containerVolume} m³`;
+        if (hudVol) hudVol.textContent = `${fmtNum(result.volume)} m³ / ${fmtNum(result.containerVolume)} m³`;
         if (hudWt) {
             hudWt.textContent = overloaded
-                ? `${result.weight} kg / ${result.maxPayload} kg`
-                : `${result.weight} kg`;
+                ? `${fmtNum(result.weight)} kg / ${fmtNum(result.maxPayload)} kg`
+                : `${fmtNum(result.weight)} kg`;
             hudWt.style.color = overloaded ? '#ef4444' : '';
         }
-        if (hudUtil) hudUtil.textContent = `${result.utilization}%`;
+        if (hudUtil) hudUtil.textContent = `${fmtNum(result.utilization)}%`;
         if (hudCog) hudCog.textContent = result.cogStatus;
 
         if (fleetUnplaced > 0) {
@@ -1465,7 +1586,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 hudUnplaced.style.color = '#ef4444';
                 const unplacedAmt = contCount > 1 ? fleetUnplaced : (result.unplaced || fleetUnplaced);
                 hudUnplaced.textContent = result.stopReason === 'payload'
-                    ? `${unplacedAmt} kiện (Chạm tải trọng ${result.maxPayload.toLocaleString()} kg)`
+                    ? `${unplacedAmt} kiện (Chạm tải trọng ${result.maxPayload.toLocaleString(numLocale())} kg)`
                     : `${unplacedAmt} kiện (Hết thể tích Cont)`;
             }
             if (hudStatusBadge) {
@@ -1500,7 +1621,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (hudStatusBadge && overloadedConts.length > 0) {
             hudStatusBadge.textContent = contCount > 1
                 ? `⚠️ Quá tải: Cont ${overloadedConts.join(', ')}`
-                : `⚠️ Quá tải ${result.weightUtilization}%`;
+                : `⚠️ Quá tải ${fmtNum(result.weightUtilization)}%`;
             hudStatusBadge.classList.remove('info');
             hudStatusBadge.classList.add('warning');
         }
@@ -1526,21 +1647,21 @@ document.addEventListener('DOMContentLoaded', () => {
             if (resUnplacedRow) resUnplacedRow.style.display = 'table-row';
             if (resUnplaced) {
                 resUnplaced.textContent = result.stopReason === 'payload'
-                    ? `${fleetUnplaced} kiện chưa xếp (Chạm giới hạn tải trọng ${result.maxPayload.toLocaleString()} kg)`
+                    ? `${fleetUnplaced} kiện chưa xếp (Chạm giới hạn tải trọng ${result.maxPayload.toLocaleString(numLocale())} kg)`
                     : `${fleetUnplaced} kiện chưa vừa container!`;
             }
         } else {
             if (resUnplacedRow) resUnplacedRow.style.display = 'none';
         }
 
-        if (resVol) resVol.textContent = `${result.volume} m³`;
-        if (resCapacity) resCapacity.textContent = `${result.containerVolume} m³`;
+        if (resVol) resVol.textContent = `${fmtNum(result.volume)} m³`;
+        if (resCapacity) resCapacity.textContent = `${fmtNum(result.containerVolume)} m³`;
         if (resMass) {
-            resMass.textContent = overloaded ? `${result.weight} kg — ⚠️ QUÁ TẢI` : `${result.weight} kg`;
+            resMass.textContent = overloaded ? `${fmtNum(result.weight)} kg — ⚠️ QUÁ TẢI` : `${fmtNum(result.weight)} kg`;
             resMass.style.color = overloaded ? '#ef4444' : '';
         }
-        if (resPayload) resPayload.textContent = `${result.maxPayload.toLocaleString()} kg`;
-        if (resUtil) resUtil.textContent = `${result.utilization}% (Thể tích) | ${result.weightUtilization}% (Tải trọng)`;
+        if (resPayload) resPayload.textContent = `${result.maxPayload.toLocaleString(numLocale())} kg`;
+        if (resUtil) resUtil.textContent = `${fmtNum(result.utilization)}% (Thể tích) | ${fmtNum(result.weightUtilization)}% (Tải trọng)`;
         if (resCog) resCog.textContent = result.cogStatus;
 
         if (simResults) simResults.style.display = 'block';
@@ -1650,7 +1771,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const tableBody = document.getElementById('modalManifestTableBody');
         if (tableBody) tableBody.innerHTML = '';
 
-        const fmtDim = (n) => parseFloat((parseFloat(n) || 0).toFixed(2));
+        const fmtDim = (n) => fmtUpTo(parseFloat(n) || 0, 2);
         const usedBySku = new Map();
 
         cargoItems.forEach((item, idx) => {
@@ -1683,20 +1804,20 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td>${idx + 1}</td>
                     <td><strong>${escapeHtml(item.name)}</strong></td>
                     <td>${fmtDim(l)} × ${fmtDim(w)} × ${fmtDim(h)}</td>
-                    <td style="${statusColor}">${rowPlaced.toLocaleString()} / ${q.toLocaleString()}</td>
-                    <td>${wt}</td>
-                    <td>${itemWt.toLocaleString('en-US', { maximumFractionDigits: 1 })}</td>
-                    <td>${itemVol.toFixed(3)}</td>
+                    <td style="${statusColor}">${rowPlaced.toLocaleString(numLocale())} / ${q.toLocaleString(numLocale())}</td>
+                    <td>${fmtNum(wt)}</td>
+                    <td>${itemWt.toLocaleString(numLocale(), { maximumFractionDigits: 1 })}</td>
+                    <td>${fmtNum(itemVol, 3)}</td>
                     <td>${escapeHtml(item.stop || 'Stop 1')}</td>
                 `;
                 tableBody.appendChild(tr);
             }
         });
 
-        const totalCft = (totalVol * 35.3147).toFixed(1);
-        const freightTon = Math.max(chargeableVol, totalWt / 1000).toFixed(2);
+        const totalCft = fmtNum(totalVol * 35.3147, 1);
+        const freightTon = fmtNum(Math.max(chargeableVol, totalWt / 1000), 2);
         const airVolWeight = Math.round((chargeableVol * 1000000) / 6000);
-        const utilPercent = capacityVol > 0 ? ((loadedVol / capacityVol) * 100).toFixed(1) : '0.0';
+        const utilPercent = fmtNum(capacityVol > 0 ? (loadedVol / capacityVol) * 100 : 0, 1);
 
         const modalJobId = document.getElementById('modalJobId');
         const modalEquip = document.getElementById('modalEquipmentName');
@@ -1714,19 +1835,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (modalJobId) modalJobId.textContent = `TNG-STOW-${dateTag}`;
         if (modalEquip) modalEquip.textContent = equipLabel;
         if (modalCreated) modalCreated.textContent = new Date().toLocaleDateString('vi-VN');
-        if (modalCbm) modalCbm.textContent = `${totalVol.toFixed(3)} m³`;
+        if (modalCbm) modalCbm.textContent = `${fmtNum(totalVol, 3)} m³`;
         if (modalCft) modalCft.textContent = `${totalCft} CFT`;
-        if (modalGross) modalGross.textContent = `${totalWt.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg`;
+        if (modalGross) modalGross.textContent = `${totalWt.toLocaleString(numLocale(), { maximumFractionDigits: 1 })} kg`;
         if (modalMaxPayload) {
             const overloadedConts = getOverloadedContainerNumbers();
-            modalMaxPayload.textContent = `Max: ${fleetMaxPayload.toLocaleString()} kg (${fleet.length} cont)`
+            modalMaxPayload.textContent = `Max: ${fleetMaxPayload.toLocaleString(numLocale())} kg (${fleet.length} cont)`
                 + (overloadedConts.length > 0 ? ` — ⚠️ Quá tải: Cont ${overloadedConts.join(', ')}` : '');
             modalMaxPayload.style.color = overloadedConts.length > 0 ? '#dc2626' : '';
         }
         if (modalFt) modalFt.textContent = `${freightTon} FT`;
-        if (modalAir) modalAir.textContent = `${airVolWeight.toLocaleString()} kg`;
+        if (modalAir) modalAir.textContent = `${airVolWeight.toLocaleString(numLocale())} kg`;
         if (modalUtil) modalUtil.textContent = totalFleetPlaced < totalQty
-            ? `${utilPercent}% (xếp ${totalFleetPlaced.toLocaleString()}/${totalQty.toLocaleString()} kiện)`
+            ? `${utilPercent}% (xếp ${totalFleetPlaced.toLocaleString(numLocale())}/${totalQty.toLocaleString(numLocale())} kiện)`
             : `${utilPercent}%`;
         if (modalCogEval) modalCogEval.textContent = `Trọng tâm: ${cogSummaryText}`;
 
@@ -2078,7 +2199,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ...(parsed.skipped.length > 0 ? [`Bỏ qua ${parsed.skipped.length} dòng — ${describeImportIssues(parsed, 3).join('; ')}`] : []),
             ...parsed.notes
         ];
-        pastePreviewSummary.textContent = `${parsedPasteRows.length} mã hàng • ${totQty.toLocaleString()} kiện • ${totCbm.toFixed(3)} m³`
+        pastePreviewSummary.textContent = `${parsedPasteRows.length} mã hàng • ${totQty.toLocaleString(numLocale())} kiện • ${fmtNum(totCbm, 3)} m³`
             + (parsed.sortedByPriority ? ' • đã sắp theo Độ ưu tiên' : '')
             + (issues.length > 0 ? ` • ⚠️ ${issues.join(' • ')}` : '');
         if (btnConfirmPasteExcel) btnConfirmPasteExcel.disabled = false;
@@ -2088,10 +2209,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 <td>${i + 1}</td>
                 <td><strong>${escapeHtml(r.name)}</strong></td>
                 <td>${r.rawL} × ${r.rawW} × ${r.rawH} ${uLabel}</td>
-                <td>${parseFloat(r.lCm.toFixed(2))} × ${parseFloat(r.wCm.toFixed(2))} × ${parseFloat(r.hCm.toFixed(2))} cm</td>
+                <td>${fmtUpTo(r.lCm, 2)} × ${fmtUpTo(r.wCm, 2)} × ${fmtUpTo(r.hCm, 2)} cm</td>
                 <td><strong>${r.qty}</strong></td>
-                <td>${r.weight} kg</td>
-                <td>${r.cbm.toFixed(3)}</td>
+                <td>${fmtNum(r.weight)} kg</td>
+                <td>${fmtNum(r.cbm, 3)}</td>
             </tr>
         `).join('');
     }
@@ -2195,9 +2316,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const cWtSpan = card.querySelector('[id^="totalWeight"]');
                 const cVolSpan = card.querySelector('[id^="totalVol"]');
-                if (cWtSpan) cWtSpan.textContent = ((r.weight || 0) * r.qty).toLocaleString('en-US', { maximumFractionDigits: 1 });
+                if (cWtSpan) cWtSpan.textContent = ((r.weight || 0) * r.qty).toLocaleString(numLocale(), { maximumFractionDigits: 1 });
                 const cardVol = cargoUnitCbm(r.lCm, r.wCm, r.hCm, targetType) * r.qty;
-                if (cVolSpan) cVolSpan.textContent = cardVol.toFixed(3);
+                if (cVolSpan) cVolSpan.textContent = fmtNum(cardVol, 3);
             }
         });
 
@@ -2290,16 +2411,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const st = c.stats || {};
             const margins = st.margins || { l: 0, w: 0, h: 0 };
             const marginNote = (margins.l || margins.w || margins.h)
-                ? `Trừ phồng thùng: L-${margins.l}% / W-${margins.w}% / H-${margins.h}%`
+                ? `Trừ phồng thùng: L-${fmtNum(margins.l)}% / W-${fmtNum(margins.w)}% / H-${fmtNum(margins.h)}%`
                 : 'Kích thước chuẩn 100%';
             const doorNote = st.enforceDoorClearance
-                ? `Lọt cửa ISO (${st.doorDims?.w || '2.34'}×${st.doorDims?.h || '2.59'}m)`
+                ? `Lọt cửa ISO (${fmtNum(st.doorDims?.w || '2.34')}×${fmtNum(st.doorDims?.h || '2.59')}m)`
                 : 'Không giới hạn cửa';
 
             const overloaded = isOverloaded(st);
             const weightHtml = overloaded
-                ? `<strong style="color:#dc2626;">⚠️ QUÁ TẢI: ${st.weight} / ${st.maxPayload} kg</strong>`
-                : `<strong>${st.weight || '0'} kg</strong>`;
+                ? `<strong style="color:#dc2626;">⚠️ QUÁ TẢI: ${fmtNum(st.weight)} / ${fmtNum(st.maxPayload)} kg</strong>`
+                : `<strong>${fmtNum(st.weight || '0')} kg</strong>`;
 
             const viewsHtml = isCompact
                 ? `
@@ -2332,19 +2453,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
 
             const skuRowsHtml = (c.skuManifest || []).map((sku, sIdx) => {
-                const lIn = (sku.dimLcm / 2.54).toFixed(1);
-                const wIn = (sku.dimWcm / 2.54).toFixed(1);
-                const hIn = (sku.dimHcm / 2.54).toFixed(1);
+                const lIn = fmtNum(sku.dimLcm / 2.54, 1);
+                const wIn = fmtNum(sku.dimWcm / 2.54, 1);
+                const hIn = fmtNum(sku.dimHcm / 2.54, 1);
                 return `
                     <tr>
                         <td style="text-align:center;font-weight:700;">${sIdx + 1}</td>
                         <td><span class="plan-color-dot" style="background:${sku.color};"></span><strong>${escapeHtml(sku.name)}</strong></td>
-                        <td>${sku.dimLcm}×${sku.dimWcm}×${sku.dimHcm} cm <small style="color:#64748b;">(${lIn}×${wIn}×${hIn}")</small></td>
-                        <td style="text-align:right;font-weight:700;">${sku.qty.toLocaleString()}</td>
-                        <td>${sku.minX.toFixed(2)}m → ${sku.maxX.toFixed(2)}m</td>
+                        <td>${fmtNum(sku.dimLcm)}×${fmtNum(sku.dimWcm)}×${fmtNum(sku.dimHcm)} cm <small style="color:#64748b;">(${lIn}×${wIn}×${hIn}")</small></td>
+                        <td style="text-align:right;font-weight:700;">${sku.qty.toLocaleString(numLocale())}</td>
+                        <td>${fmtNum(sku.minX, 2)}m → ${fmtNum(sku.maxX, 2)}m</td>
                         <td><strong>${sku.lanes} làn × ${sku.layers} tầng</strong></td>
                         <td>${sku.oriLabel}</td>
-                        <td style="text-align:right;">${sku.cbmTotal.toFixed(3)}</td>
+                        <td style="text-align:right;">${fmtNum(sku.cbmTotal, 3)}</td>
                     </tr>
                 `;
             }).join('');
@@ -2355,7 +2476,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div>
                             <div class="plan-brand-title">TNG LOGISTICS • PHIẾU SƠ ĐỒ ĐÓNG HÀNG CONTAINER (LOADING PLAN)</div>
                             <div class="plan-brand-sub">Lô hàng: <strong>${escapeHtml(jobRef)}</strong> &nbsp;|&nbsp; Khách hàng/PO: <strong>${escapeHtml(customer)}</strong> &nbsp;|&nbsp; Ngày lập: <strong>${todayStr}</strong></div>
-                            <div class="plan-brand-sub">Tổng đội cont: <strong>${fleetSummary}</strong> (${fleetTotalBoxes.toLocaleString()} kiện • ${fleetTotalCbm.toFixed(3)} m³) &nbsp;|&nbsp; ${marginNote} &nbsp;|&nbsp; ${doorNote}</div>
+                            <div class="plan-brand-sub">Tổng đội cont: <strong>${fleetSummary}</strong> (${fleetTotalBoxes.toLocaleString(numLocale())} kiện • ${fmtNum(fleetTotalCbm, 3)} m³) &nbsp;|&nbsp; ${marginNote} &nbsp;|&nbsp; ${doorNote}</div>
                         </div>
                         <div class="plan-cont-badge-box">
                             <span class="plan-cont-pill">CONTAINER ${idx + 1} / ${totalConts} — ${c.type.toUpperCase()}</span>
@@ -2364,18 +2485,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
 
                     <div class="plan-kpi-strip">
-                        <div class="plan-kpi-card"><span>Số kiện trong Cont</span><strong>${(st.placed || 0).toLocaleString()} kiện</strong></div>
-                        <div class="plan-kpi-card"><span>Thể tích xếp</span><strong>${st.volume || '0.000'} / ${st.containerVolume || '0'} m³</strong></div>
-                        <div class="plan-kpi-card"><span>Tỉ lệ lấp đầy</span><strong style="color:#0d9488;">${st.utilization || '0'}%</strong></div>
+                        <div class="plan-kpi-card"><span>Số kiện trong Cont</span><strong>${(st.placed || 0).toLocaleString(numLocale())} kiện</strong></div>
+                        <div class="plan-kpi-card"><span>Thể tích xếp</span><strong>${fmtNum(st.volume || '0.000')} / ${fmtNum(st.containerVolume || '0')} m³</strong></div>
+                        <div class="plan-kpi-card"><span>Tỉ lệ lấp đầy</span><strong style="color:#0d9488;">${fmtNum(st.utilization || '0')}%</strong></div>
                         <div class="plan-kpi-card"><span>Tổng trọng lượng</span>${weightHtml}</div>
-                        <div class="plan-kpi-card"><span>Chiều dài chiếm chỗ</span><strong>${st.maxX || '0'} m</strong></div>
+                        <div class="plan-kpi-card"><span>Chiều dài chiếm chỗ</span><strong>${fmtNum(st.maxX || '0')} m</strong></div>
                         <div class="plan-kpi-card"><span>Trọng tâm (CoG)</span><strong>${st.cogStatus || 'Cân đối'}</strong></div>
                     </div>
 
                     ${viewsHtml}
 
                     <div class="plan-section-heading">
-                        <span>HƯỚNG DẪN XẾP HÀNG THEO THỨ TỰ (TỪ VÁCH TRONG 0.00m → RA CỬA CONT)</span>
+                        <span>HƯỚNG DẪN XẾP HÀNG THEO THỨ TỰ (TỪ VÁCH TRONG ${fmtNum(0, 2)}m → RA CỬA CONT)</span>
                         <span style="font-weight:600;color:#475569;">${(c.skuManifest || []).length} mã hàng trong Cont ${idx + 1}</span>
                     </div>
 
@@ -2548,8 +2669,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (pairSpan) {
             pairSpan.textContent = auditRadMode === 'radius'
-                ? `Ø = ${estDiam.toFixed(2)} cm`
-                : `R = ${(estDiam / 2).toFixed(2)} cm`;
+                ? `Ø = ${fmtNum(estDiam, 2)} cm`
+                : `R = ${fmtNum(estDiam / 2, 2)} cm`;
         }
         return true;
     }
@@ -2586,7 +2707,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const supQtyHidden = document.getElementById('auditSupplierQty');
         if (supQtyHidden) supQtyHidden.value = totSup;
         if (auditSkuTotBadge) {
-            auditSkuTotBadge.textContent = `Tổng lô: ${totLot.toLocaleString()} cây • NCC báo xếp: ${totSup.toLocaleString()} cây`;
+            auditSkuTotBadge.textContent = `Tổng lô: ${totLot.toLocaleString(numLocale())} cây • NCC báo xếp: ${totSup.toLocaleString(numLocale())} cây`;
         }
     }
 
@@ -2602,7 +2723,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const estDiam = (mode !== 'manual') ? computeEstimatedDiamCm(lenCm, cbmPerRoll, wt, mode) : null;
         const dCm = parseFloat(row.diamCm) || estDiam || 32;
         const dispVal = auditRadMode === 'radius' ? parseFloat((dCm / 2).toFixed(2)) : parseFloat(dCm.toFixed(2));
-        const pairText = auditRadMode === 'radius' ? `Ø = ${parseFloat(dCm.toFixed(2))} cm` : `R = ${parseFloat((dCm / 2).toFixed(2))} cm`;
+        const pairText = auditRadMode === 'radius' ? `Ø = ${fmtUpTo(dCm, 2)} cm` : `R = ${fmtUpTo(dCm / 2, 2)} cm`;
 
         const tr = document.createElement('tr');
         if (row.estDensity) tr.dataset.estDensity = row.estDensity;
@@ -2627,8 +2748,8 @@ document.addEventListener('DOMContentLoaded', () => {
             radInp.addEventListener('input', () => {
                 const v = parseFloat(radInp.value) || 0;
                 pairSpan.textContent = auditRadMode === 'radius'
-                    ? `Ø = ${parseFloat((v * 2).toFixed(2))} cm`
-                    : `R = ${parseFloat((v / 2).toFixed(2))} cm`;
+                    ? `Ø = ${fmtUpTo(v * 2, 2)} cm`
+                    : `R = ${fmtUpTo(v / 2, 2)} cm`;
             });
         }
         tr.querySelectorAll('.audit-row-len, .audit-row-cbm, .audit-row-wt').forEach(inp => {
@@ -2840,7 +2961,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const colorRaw = colMap.color >= 0 ? String(row[colMap.color] || '').trim() : '';
             const lotRaw = colMap.lot >= 0 ? String(row[colMap.lot] || '').trim() : '';
             let baseName = [descRaw, colorRaw].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-            if (!baseName) baseName = fabRaw || (lotRaw ? `Lot ${lotRaw}` : `Vải ${widthCm}cm`);
+            if (!baseName) baseName = fabRaw || (lotRaw ? `Lot ${lotRaw}` : `Vải ${fmtUpTo(widthCm, 2)}cm`);
             if (baseName.length > 36) baseName = baseName.slice(0, 36).trim();
 
             const rowDensity = inferFabricDensityKgM3(`${fabRaw} ${descRaw} ${sheetFabHint}`, gsm);
@@ -2849,7 +2970,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!groups.has(skuKey)) {
                 groups.set(skuKey, {
                     containerNo: currentCont,
-                    name: `${baseName} (${widthCm}cm)`,
+                    name: `${baseName} (${fmtUpTo(widthCm, 2)}cm)`,
                     lenCm: widthCm,
                     totalQty: 0,
                     totalNw: 0,
@@ -2997,7 +3118,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const totCbm = rows.reduce((s, r) => s + r.cbmPerRoll * r.lotQty, 0);
         const totWt = rows.reduce((s, r) => s + r.wt * r.lotQty, 0);
         if (auditPlSummaryInfo) {
-            auditPlSummaryInfo.innerHTML = `<i class="fas fa-check-circle"></i> <strong>${escapeHtml(importedPlData.sourceName)}</strong>: ${rows.length} nhóm mã • <strong>${totRolls.toLocaleString()}</strong> cuộn • <strong>${totCbm.toFixed(2)} CBM</strong> • <strong>${totWt.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg</strong> (${hasExplicitDiam ? 'Dùng' : 'Quy đổi Ø theo'} <strong>${methodDesc}</strong>)`;
+            auditPlSummaryInfo.innerHTML = `<i class="fas fa-check-circle"></i> <strong>${escapeHtml(importedPlData.sourceName)}</strong>: ${rows.length} nhóm mã • <strong>${totRolls.toLocaleString(numLocale())}</strong> cuộn • <strong>${fmtNum(totCbm, 2)} CBM</strong> • <strong>${totWt.toLocaleString(numLocale(), { maximumFractionDigits: 1 })} kg</strong> (${hasExplicitDiam ? 'Dùng' : 'Quy đổi Ø theo'} <strong>${methodDesc}</strong>)`;
         }
     }
 
@@ -3013,7 +3134,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const optAll = document.createElement('option');
             optAll.value = '__ALL_OCEAN__';
             const totOceanRolls = parsed.allOceanRows.reduce((s, r) => s + r.lotQty, 0);
-            optAll.textContent = `Tất cả Cont (${parsed.oceanContCount} cont • ${totOceanRolls.toLocaleString()} cuộn)`;
+            optAll.textContent = `Tất cả Cont (${parsed.oceanContCount} cont • ${totOceanRolls.toLocaleString(numLocale())} cuộn)`;
             auditPlContainerFilter.appendChild(optAll);
 
             parsed.containers.forEach((cRows, cNo) => {
@@ -3021,7 +3142,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 opt.value = cNo;
                 const cRolls = cRows.reduce((s, r) => s + r.lotQty, 0);
                 const cCbm = cRows.reduce((s, r) => s + r.cbmPerRoll * r.lotQty, 0);
-                opt.textContent = `Cont ${cNo} (${cRolls.toLocaleString()} cuộn • ${cCbm.toFixed(1)} CBM)`;
+                opt.textContent = `Cont ${cNo} (${cRolls.toLocaleString(numLocale())} cuộn • ${fmtNum(cCbm, 1)} CBM)`;
                 auditPlContainerFilter.appendChild(opt);
             });
             auditPlContainerFilter.value = '__ALL_OCEAN__';
@@ -3228,8 +3349,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         inp.value = newMode === 'radius' ? parseFloat((diamCm / 2).toFixed(2)) : parseFloat(diamCm.toFixed(2));
                         if (pairSpan) {
                             pairSpan.textContent = newMode === 'radius'
-                                ? `Ø = ${parseFloat(diamCm.toFixed(2))} cm`
-                                : `R = ${parseFloat((diamCm / 2).toFixed(2))} cm`;
+                                ? `Ø = ${fmtUpTo(diamCm, 2)} cm`
+                                : `R = ${fmtUpTo(diamCm / 2, 2)} cm`;
                         }
                     });
                 }
@@ -3359,7 +3480,7 @@ document.addEventListener('DOMContentLoaded', () => {
             fabricMode: supMethod
         });
         const methodCap = methodRes.totalPlaced;
-        const methodUtil = methodRes.containers[0]?.utilization || '0.0';
+        const methodUtil = fmtNum(methodRes.containers[0]?.utilization || '0.0');
 
         // 2. Physical Max (0% margin, optimal hexagonal nesting)
         const maxRes = simulation.packMultiContainers(auditItems, selectedAlgo, auditFleet, {
@@ -3393,7 +3514,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // 4. Optimal AI TNG Benchmark. Packed last, because the last packing is what the 3D view and the report show
         const practRes = drawAuditLoad(load);
         const practicalCap = practRes.totalPlaced;
-        const practicalUtil = practRes.containers[0]?.utilization || '0.0';
+        const practicalUtil = fmtNum(practRes.containers[0]?.utilization || '0.0');
 
         // Capture live 3D Door View snapshot
         const doorImg = simulation.captureDoorSnapshot(0);
@@ -3409,29 +3530,29 @@ document.addEventListener('DOMContentLoaded', () => {
         let msg = '';
         const diffPract = practicalCap - supQty;
         const methodGap = practicalCap - methodCap;
-        const ratioPct = practicalCap > 0 ? ((supQty / practicalCap) * 100).toFixed(1) : '100.0';
+        const ratioPct = fmtNum(practicalCap > 0 ? (supQty / practicalCap) * 100 : 100, 1);
 
         if (supQty > maxCap) {
             if (weightFeasibleMax >= supQty) {
                 status = 'ok';
                 pillText = '🟢 ĐẠT CHUẨN (Ø THỰC NHỎ HƠN CBM KHAI BÁO)';
-                msg = `NCC đã xếp thực tế ${supQty.toLocaleString()} cây vào ${contCount}×${contType.toUpperCase()}. Nếu tính theo CBM khai báo trên PL chỉ chứa tối đa ${maxCap.toLocaleString()} cây — chứng tỏ đường kính thực tế của cuộn vải nhỏ hơn mức quy đổi từ CBM (khớp với ước lượng theo Cân nặng & Tỷ trọng, chứa tối đa ${weightFeasibleMax.toLocaleString()} cây).`;
+                msg = `NCC đã xếp thực tế ${supQty.toLocaleString(numLocale())} cây vào ${contCount}×${contType.toUpperCase()}. Nếu tính theo CBM khai báo trên PL chỉ chứa tối đa ${maxCap.toLocaleString(numLocale())} cây — chứng tỏ đường kính thực tế của cuộn vải nhỏ hơn mức quy đổi từ CBM (khớp với ước lượng theo Cân nặng & Tỷ trọng, chứa tối đa ${weightFeasibleMax.toLocaleString(numLocale())} cây).`;
             } else {
                 status = 'danger';
                 pillText = '🔴 BẤT THƯỜNG — NGHI VẤN KHAI KHỐNG';
-                msg = `NCC báo đã đóng ${supQty.toLocaleString()} cây vào ${contCount}×${contType.toUpperCase()}, nhưng trần vật lý tối đa (0% sai số${auditPayload ? ' & tải trọng' : ''}) chỉ chứa được ${maxCap.toLocaleString()} cây. Cần yêu cầu NCC đo lại đường kính/bán kính cuộn vải hoặc kiểm tra lại Packing List!`;
+                msg = `NCC báo đã đóng ${supQty.toLocaleString(numLocale())} cây vào ${contCount}×${contType.toUpperCase()}, nhưng trần vật lý tối đa (0% sai số${auditPayload ? ' & tải trọng' : ''}) chỉ chứa được ${maxCap.toLocaleString(numLocale())} cây. Cần yêu cầu NCC đo lại đường kính/bán kính cuộn vải hoặc kiểm tra lại Packing List!`;
             }
         } else if (supQty < Math.floor(practicalCap * 0.94)) {
             status = 'warn';
             pillText = '🟡 CHƯA TỐI ƯU KHÔNG GIAN CONT';
             const methodNote = (supMethod !== 'auto' && methodGap > 0)
-                ? ` Cách NCC đang xếp (${methodCap.toLocaleString()} cây, ${methodUtil}% cont) mất ${methodGap.toLocaleString()} cây do chưa xếp sole tổ ong / chưa tận dụng khe cửa.`
+                ? ` Cách NCC đang xếp (${methodCap.toLocaleString(numLocale())} cây, ${methodUtil}% cont) mất ${methodGap.toLocaleString(numLocale())} cây do chưa xếp sole tổ ong / chưa tận dụng khe cửa.`
                 : '';
-            msg = `NCC báo xếp được ${supQty.toLocaleString()}/${totalLotQty.toLocaleString()} cây (đạt ${ratioPct}% năng lực).${methodNote} Phương án tối ưu AI TNG (xếp sole tổ ong) xếp được ${practicalCap.toLocaleString()} cây (${practicalUtil}% cont) — TĂNG THÊM +${diffPract.toLocaleString()} CÂY!`;
+            msg = `NCC báo xếp được ${supQty.toLocaleString(numLocale())}/${totalLotQty.toLocaleString(numLocale())} cây (đạt ${ratioPct}% năng lực).${methodNote} Phương án tối ưu AI TNG (xếp sole tổ ong) xếp được ${practicalCap.toLocaleString(numLocale())} cây (${practicalUtil}% cont) — TĂNG THÊM +${diffPract.toLocaleString(numLocale())} CÂY!`;
         } else {
             status = 'ok';
             pillText = '🟢 TỐI ƯU & ĐẠT CHUẨN';
-            msg = `Cách sắp xếp của NCC (${supQty.toLocaleString()} cây) đã tối ưu tốt không gian cont, đạt ${ratioPct}% so với phương án tối ưu AI TNG (${practicalCap.toLocaleString()} cây, ${practicalUtil}% thể tích; trần 0%: ${maxCap.toLocaleString()} cây).`;
+            msg = `Cách sắp xếp của NCC (${supQty.toLocaleString(numLocale())} cây) đã tối ưu tốt không gian cont, đạt ${ratioPct}% so với phương án tối ưu AI TNG (${practicalCap.toLocaleString(numLocale())} cây, ${practicalUtil}% thể tích; trần 0%: ${maxCap.toLocaleString(numLocale())} cây).`;
         }
 
         if (auditVerdictBox) auditVerdictBox.style.display = 'block';
@@ -3445,10 +3566,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const elMeth = document.getElementById('vKpiMethodCap');
         const elPra = document.getElementById('vKpiPractical');
         const elMax = document.getElementById('vKpiMax');
-        if (elSup) elSup.textContent = `${supQty.toLocaleString()} cây`;
-        if (elMeth) elMeth.textContent = `${methodCap.toLocaleString()} cây (${methodUtil}%)`;
-        if (elPra) elPra.textContent = `${practicalCap.toLocaleString()} cây (${practicalUtil}%)`;
-        if (elMax) elMax.textContent = `${maxCap.toLocaleString()} cây`;
+        if (elSup) elSup.textContent = `${supQty.toLocaleString(numLocale())} cây`;
+        if (elMeth) elMeth.textContent = `${methodCap.toLocaleString(numLocale())} cây (${methodUtil}%)`;
+        if (elPra) elPra.textContent = `${practicalCap.toLocaleString(numLocale())} cây (${practicalUtil}%)`;
+        if (elMax) elMax.textContent = `${maxCap.toLocaleString(numLocale())} cây`;
 
         lastAuditReport = {
             supName, contType, contCount, supQty, totalLotQty, supNote, supMethod, auditPayload,
@@ -3477,11 +3598,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 <tr>
                     <td style="text-align:center;">${i + 1}</td>
                     <td><span class="plan-color-dot" style="background:${sku.color};"></span><strong>${escapeHtml(sku.name)}</strong></td>
-                    <td>${sku.dimLcm} × Ø${sku.dimWcm} cm</td>
-                    <td style="text-align:right;font-weight:700;">${sku.qty.toLocaleString()}</td>
+                    <td>${fmtNum(sku.dimLcm)} × Ø${fmtNum(sku.dimWcm)} cm</td>
+                    <td style="text-align:right;font-weight:700;">${sku.qty.toLocaleString(numLocale())}</td>
                     <td><strong>${sku.lanes} làn × ${sku.layers} tầng</strong></td>
                     <td>${sku.oriLabel}</td>
-                    <td style="text-align:right;">${sku.cbmTotal.toFixed(3)}</td>
+                    <td style="text-align:right;">${fmtNum(sku.cbmTotal, 3)}</td>
                 </tr>
             `).join('');
 
@@ -3506,9 +3627,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="audit-pdf-verdict-banner">${r.msg}</div>
 
                     <div class="plan-kpi-strip" style="grid-template-columns: repeat(4, 1fr);">
-                        <div class="plan-kpi-card"><span>Supplier Claim / NCC báo</span><strong>${r.supQty.toLocaleString()} pcs</strong></div>
-                        <div class="plan-kpi-card"><span>TNG Practical / Chuẩn 2%</span><strong style="color:#0d9488;">${r.practicalCap.toLocaleString()} pcs</strong></div>
-                        <div class="plan-kpi-card"><span>Physical Max / Trần 0%</span><strong>${r.maxCap.toLocaleString()} pcs</strong></div>
+                        <div class="plan-kpi-card"><span>Supplier Claim / NCC báo</span><strong>${r.supQty.toLocaleString(numLocale())} pcs</strong></div>
+                        <div class="plan-kpi-card"><span>TNG Practical / Chuẩn 2%</span><strong style="color:#0d9488;">${r.practicalCap.toLocaleString(numLocale())} pcs</strong></div>
+                        <div class="plan-kpi-card"><span>Physical Max / Trần 0%</span><strong>${r.maxCap.toLocaleString(numLocale())} pcs</strong></div>
                         <div class="plan-kpi-card"><span>Difference / Chênh lệch</span><strong>${r.diffPract >= 0 ? '+' + r.diffPract : r.diffPract} pcs (${r.ratioPct}%)</strong></div>
                     </div>
 
@@ -3623,7 +3744,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     "Số lượng": q,
                     "Đơn trọng (kg)": wt,
                     "Tổng trọng lượng (kg)": wt * q,
-                    "Thể tích CBM (m³)": (cargoUnitCbm(l, w, h, item.type) * q).toFixed(3),
+                    "Thể tích CBM (m³)": parseFloat((cargoUnitCbm(l, w, h, item.type) * q).toFixed(3)),
                     "Xếp chồng (1=Có, 0=Không)": item.stackable === false ? 0 : 1,
                     "Chỉ đặt sàn (1=Có, 0=Không)": item.floorOnly === true ? 1 : 0,
                     "Vị trí ưu tiên": item.position || 'normal',
@@ -3680,7 +3801,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     applyCargoItemsToCards(parsed.rows, 'replace');
                     const totQty = parsed.rows.reduce((s, r) => s + r.qty, 0);
-                    showToast(`Đã nhập ${parsed.rows.length} mã hàng (${totQty.toLocaleString()} kiện) từ file Excel${parsed.sortedByPriority ? ', đã sắp theo Độ ưu tiên' : ''}`);
+                    showToast(`Đã nhập ${parsed.rows.length} mã hàng (${totQty.toLocaleString(numLocale())} kiện) từ file Excel${parsed.sortedByPriority ? ', đã sắp theo Độ ưu tiên' : ''}`);
                     if (parsed.skipped.length > 0 || parsed.notes.length > 0) {
                         const skippedNote = parsed.skipped.length > 0 ? [`BỎ QUA ${parsed.skipped.length} dòng không đọc được:`, ...describeImportIssues(parsed)] : [];
                         alert([`Đã nhập ${parsed.rows.length} mã hàng, cần kiểm tra lại:`, ...skippedNote, ...parsed.notes].join('\n'));
@@ -3709,7 +3830,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const playbackCargoName = document.getElementById('playbackCargoName');
     const speedButtons = document.querySelectorAll('.playback-speed .speed-btn');
 
-    const fmtCm = (m) => parseFloat((m * 100).toFixed(2));
+    const fmtCm = (m) => fmtUpTo(m * 100, 2);
 
     if (simulation) {
         simulation.onStepChange = (current, total, currentItem) => {
@@ -3727,7 +3848,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const l_cm = fmtCm(currentItem.l);
                     const w_cm = fmtCm(currentItem.w);
                     const h_cm = fmtCm(currentItem.h);
-                    playbackCargoName.textContent = `Đang xếp #${current}: ${currentItem.name} (${l_cm}×${w_cm}×${h_cm}cm, ${currentItem.weight}kg)`;
+                    playbackCargoName.textContent = `Đang xếp #${current}: ${currentItem.name} (${l_cm}×${w_cm}×${h_cm}cm, ${fmtNum(currentItem.weight)}kg)`;
                 } else if (current === 0) {
                     playbackCargoName.textContent = 'Container trống • Bắt đầu xếp hàng';
                 } else {
@@ -3755,8 +3876,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (inspStep) inspStep.textContent = `#${boxData.step}`;
                 if (inspName) inspName.textContent = boxData.name;
                 if (inspDims) inspDims.textContent = `${l_cm} × ${w_cm} × ${h_cm} cm`;
-                if (inspWeight) inspWeight.textContent = `${boxData.weight} kg`;
-                if (inspPos) inspPos.textContent = `X: ${boxData.x.toFixed(2)}m, Y: ${boxData.y.toFixed(2)}m, Z: ${boxData.z.toFixed(2)}m`;
+                if (inspWeight) inspWeight.textContent = `${fmtNum(boxData.weight)} kg`;
+                if (inspPos) inspPos.textContent = `X: ${fmtNum(boxData.x, 2)}m, Y: ${fmtNum(boxData.y, 2)}m, Z: ${fmtNum(boxData.z, 2)}m`;
                 if (inspRule) inspRule.textContent = `Thứ tự bốc #${boxData.step}`;
                 boxInspectorCard.style.display = 'block';
             } else {
@@ -3937,9 +4058,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 unitCbm = (l * w * h) / 1000000;
                 totalCbm = unitCbm * q;
                 totalWtKg = wt * q;
-                row.querySelector('.cbm-unit-val').textContent = `${unitCbm.toFixed(3)} m³`;
-                row.querySelector('.cbm-total-val').textContent = `${totalCbm.toFixed(3)} m³`;
-                row.querySelector('.cbm-total-wt').textContent = `${totalWtKg.toLocaleString()} kg`;
+                row.querySelector('.cbm-unit-val').textContent = `${fmtNum(unitCbm, 3)} m³`;
+                row.querySelector('.cbm-total-val').textContent = `${fmtNum(totalCbm, 3)} m³`;
+                row.querySelector('.cbm-total-wt').textContent = `${totalWtKg.toLocaleString(numLocale())} kg`;
             } else {
                 // Imperial: L, W, H in inches; wt in lbs
                 const unitCft = (l * w * h) / 1728;
@@ -3947,9 +4068,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 unitCbm = unitCft / 35.3147;
                 totalCbm = totalCft / 35.3147;
                 totalWtKg = (wt * q) * 0.453592;
-                row.querySelector('.cbm-unit-val').textContent = `${unitCft.toFixed(2)} CFT`;
-                row.querySelector('.cbm-total-val').textContent = `${totalCft.toFixed(2)} CFT`;
-                row.querySelector('.cbm-total-wt').textContent = `${(wt * q).toLocaleString()} lbs`;
+                row.querySelector('.cbm-unit-val').textContent = `${fmtNum(unitCft, 2)} CFT`;
+                row.querySelector('.cbm-total-val').textContent = `${fmtNum(totalCft, 2)} CFT`;
+                row.querySelector('.cbm-total-wt').textContent = `${(wt * q).toLocaleString(numLocale())} lbs`;
             }
 
             grandTotalCbm += totalCbm;
@@ -3969,12 +4090,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const elFt = document.getElementById('cbmFreightTon');
         const elAir = document.getElementById('cbmAirWeight');
 
-        if (elCbm) elCbm.textContent = `${grandTotalCbm.toFixed(3)} m³`;
-        if (elCft) elCft.textContent = `${totalCft.toFixed(2)} CFT`;
-        if (elGross) elGross.textContent = `${grandTotalWeightKg.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg`;
-        if (elLbs) elLbs.textContent = `${totalLbs.toLocaleString('en-US', { maximumFractionDigits: 1 })} lbs`;
-        if (elFt) elFt.textContent = `${freightTon.toFixed(2)} FT (W/M)`;
-        if (elAir) elAir.textContent = `${airWeight.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg`;
+        if (elCbm) elCbm.textContent = `${fmtNum(grandTotalCbm, 3)} m³`;
+        if (elCft) elCft.textContent = `${fmtNum(totalCft, 2)} CFT`;
+        if (elGross) elGross.textContent = `${grandTotalWeightKg.toLocaleString(numLocale(), { maximumFractionDigits: 1 })} kg`;
+        if (elLbs) elLbs.textContent = `${totalLbs.toLocaleString(numLocale(), { maximumFractionDigits: 1 })} lbs`;
+        if (elFt) elFt.textContent = `${fmtNum(freightTon, 2)} FT (W/M)`;
+        if (elAir) elAir.textContent = `${airWeight.toLocaleString(numLocale(), { maximumFractionDigits: 1 })} kg`;
 
         // Update Container Comparison Bars
         const updateBar = (barId, statId, maxVol, maxPayload, name) => {
@@ -3987,10 +4108,10 @@ document.addEventListener('DOMContentLoaded', () => {
             bar.style.width = `${Math.min(100, pct).toFixed(1)}%`;
             if (pct > 100) {
                 bar.style.background = '#dc2626';
-                stat.innerHTML = `<span style="color:#dc2626;font-weight:700;">Vượt tải cont (${pctVol.toFixed(1)}% thể tích, ${pctWt.toFixed(1)}% tải trọng)</span>`;
+                stat.innerHTML = `<span style="color:#dc2626;font-weight:700;">Vượt tải cont (${fmtNum(pctVol, 1)}% thể tích, ${fmtNum(pctWt, 1)}% tải trọng)</span>`;
             } else {
                 bar.style.background = 'var(--teal)';
-                stat.innerHTML = `Chiếm ~<strong>${pctVol.toFixed(1)}%</strong> thể tích, <strong>${pctWt.toFixed(1)}%</strong> tải trọng`;
+                stat.innerHTML = `Chiếm ~<strong>${fmtNum(pctVol, 1)}%</strong> thể tích, <strong>${fmtNum(pctWt, 1)}%</strong> tải trọng`;
             }
         };
 
@@ -4105,12 +4226,56 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // 17b. Beginner guide: one list of steps per task, each step can open the place it talks about
+    const howtoTabs = document.querySelectorAll('.howto-tab');
+    howtoTabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+            howtoTabs.forEach(other => {
+                const isOpen = other === tab;
+                other.classList.toggle('active', isOpen);
+                other.setAttribute('aria-selected', String(isOpen));
+                document.getElementById(other.getAttribute('aria-controls')).hidden = !isOpen;
+            });
+        });
+    });
+
+    document.querySelectorAll('.howto-go').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelector(`.selector-tab[data-tab="${btn.dataset.tab}"]`)?.click();
+            // Some controls only appear after an earlier step (the report button needs a verdict first)
+            const isVisible = (el) => !!el && el.getClientRects().length > 0;
+            let target = document.getElementById(btn.dataset.target);
+            if (!isVisible(target) && btn.dataset.fallback) target = document.getElementById(btn.dataset.fallback);
+            if (!target) return;
+            target = target.closest('label') || target;
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            document.querySelectorAll('.howto-target').forEach(el => el.classList.remove('howto-target'));
+            target.classList.add('howto-target');
+            setTimeout(() => target.classList.remove('howto-target'), 4000);
+        });
+    });
+
     // 18. Listen to language changes to update dynamic text
     window.addEventListener('languageChanged', (e) => {
         const lang = e.detail.lang;
         if (heightLabel && !heightToggle?.checked) {
             heightLabel.textContent = lang === 'vi' ? 'Toàn bộ' : 'Full view';
         }
+        document.querySelectorAll('input[data-num]').forEach(input => { input.value = input.value; });
+        localizeStaticNumbers();
+        updateEffectiveDimsUI();
+        const eq = equipmentData[selectedEquipment];
+        if (eqDimDisplay) eqDimDisplay.textContent = localText(eq.dimStr);
+        if (eqPayloadDisplay) eqPayloadDisplay.textContent = localText(eq.payload);
+        cargoCardsContainer.querySelectorAll('.cargo-qty').forEach(input => {
+            input.dispatchEvent(new Event('input', { bubbles: true })); // each card writes its own totals
+        });
+        syncCardsToTable();
+        calculateCbmTable();
+        auditFabricSkuBody?.querySelectorAll('.audit-row-rad').forEach(input => input.dispatchEvent(new Event('input')));
+        if (lastAuditReport && simTool === 'audit') runSupplierAudit();
+        else if (simTool === 'audit') drawAuditLoad(auditLoad);
+        else auditNumbersOutdated = !!lastAuditReport;
         evaluateBestFitAndSync();
     });
 });

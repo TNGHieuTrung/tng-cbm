@@ -783,6 +783,42 @@ img { max-width: 100%; }
 .guide-card h4 { font-size: 14px; font-weight: 700; margin-bottom: 6px; color: var(--text-dark); }
 .guide-card p { font-size: 12px; color: var(--text-muted); }
 
+/* Beginner guide */
+.howto-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 24px; }
+.howto-tab {
+    display: inline-flex; align-items: center; gap: 8px; padding: 10px 20px;
+    background: var(--bg-card); color: var(--text-body); border: 1px solid var(--border); border-radius: 50px;
+    font-family: var(--font); font-size: 14px; font-weight: 600; cursor: pointer; transition: var(--transition);
+}
+.howto-tab:hover { background: var(--bg-card-hover); }
+.howto-tab.active { background: var(--primary); border-color: var(--primary); color: white; }
+.howto-steps { list-style: none; counter-reset: howto; display: grid; gap: 12px; max-width: 860px; margin: 0 auto; }
+.howto-step {
+    counter-increment: howto; display: grid; grid-template-columns: 36px 1fr auto; gap: 16px; align-items: start;
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px;
+}
+.howto-step::before {
+    content: counter(howto); width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
+    background: var(--primary-light); color: var(--primary-dark); border-radius: 50%; font-size: 15px; font-weight: 700;
+}
+.howto-step h4 { font-size: 16px; font-weight: 700; color: var(--text-dark); margin-bottom: 4px; }
+.howto-step p { font-size: 14px; color: var(--text-body); line-height: 1.7; }
+.howto-step b, .howto-messages b { color: var(--text-dark); font-weight: 600; }
+.howto-go {
+    display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; white-space: nowrap;
+    background: transparent; color: var(--primary); border: 1px solid var(--border); border-radius: 50px;
+    font-family: var(--font); font-size: 13px; font-weight: 600; cursor: pointer; transition: var(--transition);
+}
+.howto-go:hover { background: var(--primary-light); border-color: var(--primary); }
+.howto-tab:focus-visible, .howto-go:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+.howto-messages { max-width: 860px; margin: 32px auto 0; }
+.howto-messages h4 { font-size: 16px; font-weight: 700; margin-bottom: 8px; color: var(--text-dark); }
+.howto-messages dl > div { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.howto-messages dt { font-weight: 600; color: var(--text-dark); }
+.howto-messages dd { color: var(--text-body); }
+.howto-next { margin-top: 64px; }
+.howto-target { outline: 3px solid var(--orange) !important; outline-offset: 4px; }
+
 /* CBM Calc */
 .cbm-form { max-width: 600px; }
 .cbm-row { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
@@ -919,7 +955,7 @@ img { max-width: 100%; }
     vertical-align: middle;
 }
 .cargo-data-table input[type="text"],
-.cargo-data-table input[type="number"],
+.cargo-data-table input[data-num],
 .cargo-data-table select {
     background: #16243b;
     border: 1px solid var(--border-dark);
@@ -929,7 +965,7 @@ img { max-width: 100%; }
     font-size: 13px;
     width: 100%;
 }
-.cargo-data-table input[type="number"] {
+.cargo-data-table input[data-num] {
     max-width: 80px;
 }
 .cargo-data-table input[type="color"] {
@@ -1378,7 +1414,7 @@ img { max-width: 100%; }
     border-bottom: 1px solid rgba(51, 65, 85, 0.4);
 }
 .cbm-table input[type="text"],
-.cbm-table input[type="number"] {
+.cbm-table input[data-num] {
     background: #16243b;
     border: 1px solid var(--border-dark);
     color: white;
@@ -1537,6 +1573,9 @@ img { max-width: 100%; }
     .algo-grid { grid-template-columns: 1fr; }
     .tools-grid { grid-template-columns: 1fr; }
     .guides-grid { grid-template-columns: 1fr 1fr; }
+    .howto-step { grid-template-columns: 36px 1fr; padding: 16px; gap: 12px; }
+    .howto-go { grid-column: 2; justify-self: start; }
+    .howto-messages dl > div { grid-template-columns: 1fr; gap: 2px; }
     .footer-grid { grid-template-columns: 1fr 1fr; gap: 24px; }
     .sim-controls { flex-direction: column; align-items: stretch; }
     .sim-viewport { height: 350px; }
@@ -2358,7 +2397,7 @@ img { max-width: 100%; }
     color: var(--teal-dark);
 }
 
-.shrink-custom-box input[type="number"] {
+.shrink-custom-box input[data-num] {
     width: 48px;
     border: none;
     background: transparent;

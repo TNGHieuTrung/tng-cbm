@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="styles.css?v=20261128-f2">
+    <link rel="stylesheet" href="styles.css?v=20261231-f2">
 </head>
 <body>
     <!-- Navigation -->
@@ -150,7 +150,7 @@
                                 <input type="checkbox" id="enforcePayloadToggle">
                                 <span data-i18n="app.bestFit.payloadMode">⚖️ Giới hạn tải trọng</span>
                             </label>
-                            <label class="auto-fit-toggle-label door-toggle-label" title="Kiểm tra lọt cửa Container chuẩn ISO (Cao cửa 2.585m / 2.280m, Rộng cửa 2.340m) và xà ngang khung cửa">
+                            <label class="auto-fit-toggle-label door-toggle-label" title="Kiểm tra lọt cửa Container chuẩn ISO (Cao cửa 2,585m / 2,280m, Rộng cửa 2,340m) và xà ngang khung cửa">
                                 <input type="checkbox" id="enforceDoorClearanceToggle" checked>
                                 <span data-i18n="app.bestFit.doorMode">🚪 Giới hạn cửa cont</span>
                             </label>
@@ -175,25 +175,25 @@
                             <span class="badge-rec" data-i18n="app.bestFit.badge">TỐI ƯU</span>
                             <i class="fas fa-box"></i>
                             <span>20' Dry Container</span>
-                            <small>20DC (33.2 m³)</small>
+                            <small data-num-text>20DC (33,2 m³)</small>
                         </button>
                         <button class="equipment-btn" data-equipment="40dc">
                             <span class="badge-rec" data-i18n="app.bestFit.badge">TỐI ƯU</span>
                             <i class="fas fa-box"></i>
                             <span>40' Dry Container</span>
-                            <small>40DC (67.7 m³)</small>
+                            <small data-num-text>40DC (67,7 m³)</small>
                         </button>
                         <button class="equipment-btn" data-equipment="40hc">
                             <span class="badge-rec" data-i18n="app.bestFit.badge">TỐI ƯU</span>
                             <i class="fas fa-box"></i>
                             <span>40' High Cube</span>
-                            <small>40HC (76.3 m³)</small>
+                            <small data-num-text>40HC (76,3 m³)</small>
                         </button>
                         <button class="equipment-btn" data-equipment="45hc">
                             <span class="badge-rec" data-i18n="app.bestFit.badge">TỐI ƯU</span>
                             <i class="fas fa-box"></i>
                             <span data-i18n="app.equipment.45hc">45' High Cube</span>
-                            <small>45HC (86.0 m³)</small>
+                            <small data-num-text>45HC (86,0 m³)</small>
                         </button>
                         <button class="equipment-btn" data-equipment="custom">
                             <i class="fas fa-cog"></i>
@@ -203,11 +203,11 @@
                     </div>
                     <div class="equipment-dims" id="equipmentDims">
                         <span data-i18n="app.equipment.internal">Kích thước nội bộ:</span>
-                        <strong id="eqDimDisplay">5.898m × 2.352m × 2.393m</strong>
+                        <strong id="eqDimDisplay">5,898m × 2,352m × 2,393m</strong>
                         <span class="eq-door" data-i18n="app.equipment.doorSize">Cửa cont (R×C):</span>
-                        <strong id="eqDoorDisplay">2.340m × 2.280m</strong>
+                        <strong id="eqDoorDisplay">2,340m × 2,280m</strong>
                         <span class="eq-payload" data-i18n="app.equipment.payload">Tải trọng tối đa:</span>
-                        <strong id="eqPayload">28,200 kg</strong>
+                        <strong id="eqPayload">28.200 kg</strong>
                     </div>
 
                     <!-- Practical Safety / Carton Bulge Shrink Margin Panel -->
@@ -216,7 +216,7 @@
                             <div class="shrink-margin-title">
                                 <i class="fas fa-compress-arrows-alt"></i>
                                 <span data-i18n="app.margin.title">Dự phòng phồng thùng & sai số đóng cont (Shrink Margin)</span>
-                                <span class="effective-dim-badge" id="effectiveDimDisplay">Khả dụng: 5.898m × 2.352m × 2.393m</span>
+                                <span class="effective-dim-badge" id="effectiveDimDisplay">Khả dụng: 5,898m × 2,352m × 2,393m</span>
                             </div>
                             <div class="shrink-presets">
                                 <button type="button" class="shrink-preset-btn active" data-margin="0">0% (Lý thuyết)</button>
@@ -322,7 +322,7 @@
                                 </div>
                                 <div class="dim-input">
                                     <label data-i18n="app.cargo.volume">Thể tích (m³)</label>
-                                    <span class="computed-value" id="totalVol1">7.200</span>
+                                    <span class="computed-value" id="totalVol1">7,200</span>
                                 </div>
                             </div>
 
@@ -426,7 +426,7 @@
                                 </div>
                                 <div class="dim-input">
                                     <label data-i18n="app.cargo.volume">Thể tích (m³)</label>
-                                    <span class="computed-value" id="totalVol2">1.920</span>
+                                    <span class="computed-value" id="totalVol2">1,920</span>
                                 </div>
                             </div>
 
@@ -527,11 +527,11 @@
                     <div class="cargo-summary">
                         <div class="summary-item">
                             <label data-i18n="app.summary.totalVolume">Tổng thể tích (CBM)</label>
-                            <strong id="summaryVolume">12.000 m³</strong>
+                            <strong id="summaryVolume">12,000 m³</strong>
                         </div>
                         <div class="summary-item">
                             <label data-i18n="app.summary.totalWeight">Tổng trọng lượng</label>
-                            <strong id="summaryWeight">1,500 kg</strong>
+                            <strong id="summaryWeight">1.500 kg</strong>
                         </div>
                         <div class="summary-item">
                             <label data-i18n="app.summary.totalItems">Tổng kiện hàng</label>
@@ -663,7 +663,7 @@
                         <div class="inspector-body">
                             <div class="insp-row"><span>Kích thước:</span> <strong id="inspDims">60 × 50 × 40 cm</strong></div>
                             <div class="insp-row"><span>Khối lượng:</span> <strong id="inspWeight">15 kg</strong></div>
-                            <div class="insp-row"><span>Vị trí (m):</span> <strong id="inspPos">X: 0.60, Y: 0.40, Z: 0.50</strong></div>
+                            <div class="insp-row"><span>Vị trí (m):</span> <strong id="inspPos">X: 0,60, Y: 0,40, Z: 0,50</strong></div>
                             <div class="insp-row"><span>Quy tắc:</span> <strong id="inspRule">Stop 1 • Xếp tự do</strong></div>
                         </div>
                     </div>
@@ -748,23 +748,23 @@
                             </tr>
                             <tr>
                                 <td data-i18n="sim.result.volume">Thể tích hàng hóa</td>
-                                <td class="result-value" id="resultVolume">12.000 m³</td>
+                                <td class="result-value" id="resultVolume">12,000 m³</td>
                             </tr>
                             <tr>
                                 <td data-i18n="sim.result.capacity">Sức chứa Container</td>
-                                <td class="result-value" id="resultCapacity">33.2 m³</td>
+                                <td class="result-value" id="resultCapacity">33,2 m³</td>
                             </tr>
                             <tr>
                                 <td data-i18n="sim.result.mass">Tổng khối lượng hàng</td>
-                                <td class="result-value" id="resultMass">1,500.0 kg</td>
+                                <td class="result-value" id="resultMass">1.500,0 kg</td>
                             </tr>
                             <tr>
                                 <td data-i18n="sim.result.payload">Tải trọng tối đa cho phép</td>
-                                <td class="result-value" id="resultPayload">28,200 kg</td>
+                                <td class="result-value" id="resultPayload">28.200 kg</td>
                             </tr>
                             <tr>
                                 <td data-i18n="sim.result.utilization">Tỉ lệ lấp đầy thể tích</td>
-                                <td class="result-value result-highlight" id="resultUtil">36.1%</td>
+                                <td class="result-value result-highlight" id="resultUtil">36,1%</td>
                             </tr>
                             <tr>
                                 <td data-i18n="sim.result.cog">Đánh giá trọng tâm (CoG)</td>
@@ -1034,8 +1034,8 @@
                                 <td><input type="number" class="cbm-row-h" value="40" min="1"></td>
                                 <td><input type="number" class="cbm-row-q" value="50" min="1"></td>
                                 <td><input type="number" class="cbm-row-wt" value="15" min="0"></td>
-                                <td class="cbm-unit-val">0.120 m³</td>
-                                <td class="cbm-total-val">6.000 m³</td>
+                                <td class="cbm-unit-val">0,120 m³</td>
+                                <td class="cbm-total-val">6,000 m³</td>
                                 <td class="cbm-total-wt">750 kg</td>
                                 <td><button class="btn-del-cbm-row"><i class="fas fa-times"></i></button></td>
                             </tr>
@@ -1048,25 +1048,25 @@
                 </div>
 
                 <!-- CBM Results Cards -->
-                <div class="cbm-metrics-grid">
+                <div class="cbm-metrics-grid" id="cbmMetrics">
                     <div class="cbm-metric-card">
                         <span class="cbm-card-label" data-i18n="cbm.metric.totalCbm">TỔNG THỂ TÍCH (CBM)</span>
-                        <strong class="cbm-metric-val" id="cbmTotalVolume">6.000 m³</strong>
-                        <small id="cbmTotalCft">211.89 CFT</small>
+                        <strong class="cbm-metric-val" id="cbmTotalVolume">6,000 m³</strong>
+                        <small id="cbmTotalCft">211,89 CFT</small>
                     </div>
                     <div class="cbm-metric-card">
                         <span class="cbm-card-label" data-i18n="cbm.metric.totalGross">TỔNG TRỌNG LƯỢNG (GROSS)</span>
-                        <strong class="cbm-metric-val" id="cbmTotalGross">750.0 kg</strong>
-                        <small id="cbmTotalLbs">1,653.5 lbs</small>
+                        <strong class="cbm-metric-val" id="cbmTotalGross">750,0 kg</strong>
+                        <small id="cbmTotalLbs">1.653,5 lbs</small>
                     </div>
                     <div class="cbm-metric-card highlight">
                         <span class="cbm-card-label" data-i18n="cbm.metric.freightTon">TRỌNG LƯỢNG TÍNH CƯỚC (W/M)</span>
-                        <strong class="cbm-metric-val" id="cbmFreightTon">6.00 FT (CBM)</strong>
+                        <strong class="cbm-metric-val" id="cbmFreightTon">6,00 FT (CBM)</strong>
                         <small>Vận tải biển: Max(CBM, Tấn)</small>
                     </div>
                     <div class="cbm-metric-card">
                         <span class="cbm-card-label" data-i18n="cbm.metric.airWeight">TL THỂ TÍCH HÀNG KHÔNG</span>
-                        <strong class="cbm-metric-val" id="cbmAirWeight">1,000.0 kg</strong>
+                        <strong class="cbm-metric-val" id="cbmAirWeight">1.000,0 kg</strong>
                         <small>Hàng không (1:6000)</small>
                     </div>
                 </div>
@@ -1077,31 +1077,31 @@
                     <div class="cbm-compare-grid">
                         <div class="compare-card">
                             <span class="compare-title">20' Dry Container (20DC)</span>
-                            <div class="compare-cap">33.2 m³ / 28,200 kg</div>
+                            <div class="compare-cap" data-num-text>33,2 m³ / 28.200 kg</div>
                             <div class="compare-bar-wrap">
                                 <div class="compare-bar" id="bar20dc" style="width: 18%;"></div>
                             </div>
-                            <div class="compare-stat" id="stat20dc">Chiếm ~18.1% dung tích</div>
+                            <div class="compare-stat" id="stat20dc">Chiếm ~18,1% dung tích</div>
                         </div>
                         <div class="compare-card">
                             <span class="compare-title">40' Dry Container (40DC)</span>
-                            <div class="compare-cap">67.7 m³ / 26,680 kg</div>
+                            <div class="compare-cap" data-num-text>67,7 m³ / 26.680 kg</div>
                             <div class="compare-bar-wrap">
                                 <div class="compare-bar" id="bar40dc" style="width: 8.8%;"></div>
                             </div>
-                            <div class="compare-stat" id="stat40dc">Chiếm ~8.9% dung tích</div>
+                            <div class="compare-stat" id="stat40dc">Chiếm ~8,9% dung tích</div>
                         </div>
                         <div class="compare-card">
                             <span class="compare-title">40' High Cube (40HC)</span>
-                            <div class="compare-cap">76.3 m³ / 26,460 kg</div>
+                            <div class="compare-cap" data-num-text>76,3 m³ / 26.460 kg</div>
                             <div class="compare-bar-wrap">
                                 <div class="compare-bar" id="bar40hc" style="width: 7.8%;"></div>
                             </div>
-                            <div class="compare-stat" id="stat40hc">Chiếm ~7.9% dung tích</div>
+                            <div class="compare-stat" id="stat40hc">Chiếm ~7,9% dung tích</div>
                         </div>
                         <div class="compare-card">
                             <span class="compare-title">Cont 45' High Cube (45HC)</span>
-                            <div class="compare-cap">86.0 m³ / 27,800 kg</div>
+                            <div class="compare-cap" data-num-text>86,0 m³ / 27.800 kg</div>
                             <div class="compare-bar-wrap">
                                 <div class="compare-bar" id="bar45hc" style="width: 0%;"></div>
                             </div>
@@ -1164,6 +1164,135 @@
     <section class="guides-section" id="guides">
         <div class="container">
             <div class="section-header">
+                <h2 data-i18n="howto.title">Hướng dẫn cho người mới</h2>
+                <p data-i18n="howto.desc">Chọn việc bạn cần làm rồi theo từng bước. Bấm “Đi tới” để trang mở đúng chỗ của bước đó.</p>
+            </div>
+            <div class="howto-tabs" role="tablist">
+                <button type="button" class="howto-tab active" role="tab" id="howtoTab-plan" aria-controls="howto-plan" aria-selected="true"><i class="fas fa-cubes"></i> <span data-i18n="howto.plan.name">Xếp hàng vào cont</span></button>
+                <button type="button" class="howto-tab" role="tab" id="howtoTab-cbm" aria-controls="howto-cbm" aria-selected="false"><i class="fas fa-calculator"></i> <span data-i18n="howto.cbm.name">Tính nhanh CBM</span></button>
+                <button type="button" class="howto-tab" role="tab" id="howtoTab-audit" aria-controls="howto-audit" aria-selected="false"><i class="fas fa-clipboard-check"></i> <span data-i18n="howto.audit.name">Kiểm tra tải hàng NCC</span></button>
+            </div>
+            <div class="howto-panel" role="tabpanel" id="howto-plan" aria-labelledby="howtoTab-plan">
+                <ol class="howto-steps">
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-plan-1" data-i18n="howto.plan.s1.title">Nhập danh sách hàng</h4>
+                            <p data-i18n="howto.plan.s1.desc">Bấm <b>Mẫu Excel</b> để tải file mẫu, điền xong thì bấm <b>Nhập Excel</b>. Bạn cũng có thể copy bảng rồi bấm <b>Dán Excel</b>, hoặc gõ thẳng vào thẻ hàng. Mỗi dòng cần có Dài, Rộng, Cao và Số lượng, mỗi số một cột.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="load-planner" data-target="btnImportExcel" aria-describedby="howto-plan-1"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-plan-2" data-i18n="howto.plan.s2.title">Kiểm tra đơn vị và loại hàng</h4>
+                            <p data-i18n="howto.plan.s2.desc">Chọn đúng <b>cm</b>, <b>mm</b> hoặc <b>inch</b>. Với từng mã, chọn <b>Hộp</b>, <b>Trụ</b> hoặc <b>Cuộn vải</b>. Hàng dễ vỡ thì bỏ chọn <b>Cho đè lên</b>, hàng nặng thì bật <b>Chỉ đặt sàn</b>.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="load-planner" data-target="dimUnitSwitcher" aria-describedby="howto-plan-2"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-plan-3" data-i18n="howto.plan.s3.title">Đặt giới hạn của cont</h4>
+                            <p data-i18n="howto.plan.s3.desc">Bật <b>Giới hạn tải trọng</b> nếu hàng nặng và giữ <b>Giới hạn cửa cont</b> luôn bật. Chọn thêm % dự phòng nếu thùng dễ phồng, ví dụ 2% cho hàng may mặc.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="load-planner" data-target="enforcePayloadToggle" aria-describedby="howto-plan-3"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-plan-4" data-i18n="howto.plan.s4.title">Xem cont được đề xuất</h4>
+                            <p data-i18n="howto.plan.s4.desc">Trang xếp thử rồi đề xuất loại cont nhỏ nhất chứa hết hàng. Nếu một cont không đủ, bấm nút <b>⚡ Phân bổ … Cont</b> trong khung này để chia sang nhiều cont.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="load-planner" data-target="bestFitBanner" aria-describedby="howto-plan-4"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-plan-5" data-i18n="howto.plan.s5.title">Xem mô hình 3D</h4>
+                            <p data-i18n="howto.plan.s5.desc">Kéo chuột để xoay, lăn chuột để phóng to. Bấm nút ▶ bên dưới để xem thứ tự xếp từng kiện. Muốn xếp theo kiểu khác thì đổi <b>Thuật toán sắp xếp</b>.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="load-planner" data-target="simViewport" aria-describedby="howto-plan-5"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-plan-6" data-i18n="howto.plan.s6.title">In phiếu và giữ lại dữ liệu</h4>
+                            <p data-i18n="howto.plan.s6.desc">Bấm <b>Phiếu đóng hàng PDF</b>, nhập số booking và tên khách, rồi bấm <b>In / Lưu thành PDF</b>. Trang không tự lưu danh sách hàng, nên hãy bấm <b>Xuất Excel</b> trước khi đóng. Lần sau nhập lại file đó là làm tiếp được.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="load-planner" data-target="btnExportLoadingPlanPdfTop" aria-describedby="howto-plan-6"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                </ol>
+                <div class="howto-messages">
+                    <h4 data-i18n="howto.msg.title">Khi trang hiện thông báo</h4>
+                    <dl>
+                        <div><dt>100% Vừa vặn</dt><dd data-i18n="howto.msg.ok">Toàn bộ hàng đã vào cont.</dd></div>
+                        <div><dt>Chưa xếp: … kiện</dt><dd data-i18n="howto.msg.left">Cont không đủ chỗ. Bấm <b>⚡ Phân bổ … Cont</b> hoặc chọn cont lớn hơn.</dd></div>
+                        <div><dt>⚠️ Quá tải</dt><dd data-i18n="howto.msg.over">Hàng nặng hơn tải trọng cho phép dù cont còn chỗ. Bật <b>Giới hạn tải trọng</b>, rồi phân bổ sang nhiều cont.</dd></div>
+                        <div><dt>⛔ Không xếp được</dt><dd data-i18n="howto.msg.misfit">Có mã quá to hoặc không lọt cửa cont. Kiểm tra lại đơn vị cm, mm hay inch trước tiên.</dd></div>
+                    </dl>
+                </div>
+            </div>
+            <div class="howto-panel" role="tabpanel" id="howto-cbm" aria-labelledby="howtoTab-cbm" hidden>
+                <ol class="howto-steps">
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-cbm-1" data-i18n="howto.cbm.s1.title">Nhập kích thước và số lượng</h4>
+                            <p data-i18n="howto.cbm.s1.desc">Chọn <b>Hệ Mét</b> hoặc <b>Hệ Anh</b>, rồi nhập Dài, Rộng, Cao, Số lượng và Đơn trọng. Bấm <b>Thêm kiện hàng</b> nếu có nhiều mặt hàng.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="cbm-calc" data-target="cbmMultiTable" aria-describedby="howto-cbm-1"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-cbm-2" data-i18n="howto.cbm.s2.title">Đọc kết quả</h4>
+                            <p data-i18n="howto.cbm.s2.desc">Bạn có ngay tổng CBM, trọng lượng tính cước đường biển (W/M) và trọng lượng thể tích hàng không. Phần sức chứa từng loại cont chỉ ước tính theo thể tích và cân nặng, chưa phải xếp thử.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="cbm-calc" data-target="cbmMetrics" aria-describedby="howto-cbm-2"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-cbm-3" data-i18n="howto.cbm.s3.title">Xếp thử trong 3D</h4>
+                            <p data-i18n="howto.cbm.s3.desc">Bấm <b>Chuyển sang Xếp hàng 3D</b> để biết hàng có vừa thật không. Danh sách đang có ở phần xếp hàng sẽ bị thay thế.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="cbm-calc" data-target="btnSyncCbmToSim" aria-describedby="howto-cbm-3"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                </ol>
+            </div>
+            <div class="howto-panel" role="tabpanel" id="howto-audit" aria-labelledby="howtoTab-audit" hidden>
+                <ol class="howto-steps">
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-audit-1" data-i18n="howto.audit.s1.title">Nạp packing list của NCC</h4>
+                            <p data-i18n="howto.audit.s1.desc">Bấm <b>Nhập PL NCC</b> để chọn file, hoặc <b>Dán bảng PL</b> nếu copy từ Excel hay email. Chưa có file thì bấm <b>Nạp mẫu lô Vải</b> để xem thử.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="supplier-audit" data-target="btnImportSupplierPl" aria-describedby="howto-audit-1"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-audit-2" data-i18n="howto.audit.s2.title">Soát lại bảng cuộn vải</h4>
+                            <p data-i18n="howto.audit.s2.desc">Xem khổ vải, đường kính, cân nặng và số cây. Nếu packing list không ghi đường kính, chọn <b>Cách lấy Ø cuộn</b> theo CBM hoặc cân nặng. Đừng để trống khổ vải và đường kính, vì trang sẽ tự dùng 160 cm và 32 cm.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="supplier-audit" data-target="auditDiamEstMode" aria-describedby="howto-audit-2"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-audit-3" data-i18n="howto.audit.s3.title">Khai báo cách NCC đóng hàng</h4>
+                            <p data-i18n="howto.audit.s3.desc">Chọn loại cont, số cont và <b>Cách NCC đang xếp</b>. Nếu không biết, chọn “Chưa rõ cách xếp”.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="supplier-audit" data-target="auditSupplierMethod" aria-describedby="howto-audit-3"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-audit-4" data-i18n="howto.audit.s4.title">Chấm điểm</h4>
+                            <p data-i18n="howto.audit.s4.desc">Bấm <b>Kiểm tra tối ưu &amp; Chấm điểm NCC</b>. 🟢 là đạt, 🟡 là NCC còn xếp thêm được, 🔴 là số cây NCC báo nhiều hơn mức cont chứa được nên cần kiểm tra lại.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="supplier-audit" data-target="btnRunSupplierAudit" aria-describedby="howto-audit-4"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                    <li class="howto-step">
+                        <div class="howto-body">
+                            <h4 id="howto-audit-5" data-i18n="howto.audit.s5.title">Gửi phản hồi cho NCC</h4>
+                            <p data-i18n="howto.audit.s5.desc">Sau khi chấm điểm, bấm <b>Xuất Phiếu Phản hồi NCC (VI/EN)</b>. Muốn kèm ảnh cont thực tế thì bấm <b>Tải ảnh chụp thực tế</b> trước khi xuất.</p>
+                        </div>
+                        <button type="button" class="howto-go" data-tab="supplier-audit" data-target="btnExportAuditPdf" data-fallback="btnRunSupplierAudit" aria-describedby="howto-audit-5"><span data-i18n="howto.go">Đi tới</span> <i class="fas fa-arrow-right"></i></button>
+                    </li>
+                </ol>
+            </div>
+
+            <div class="section-header howto-next" id="equipmentGuides">
                 <h2 data-i18n="guides.title">Hướng dẫn thiết bị vận tải</h2>
                 <p data-i18n="guides.desc">Thông số kỹ thuật chi tiết cho tất cả các loại phương tiện vận tải hàng hóa.</p>
             </div>
@@ -1224,7 +1353,7 @@
                     <ul>
                         <li><a href="#calculator" data-i18n="footer.calculator3d">Mô phỏng xếp hàng 3D</a></li>
                         <li><a href="#tools" data-i18n="footer.allTools">Tất cả công cụ logistics</a></li>
-                        <li><a href="#guides" data-i18n="footer.equipGuides">Thông số đội tàu & Container</a></li>
+                        <li><a href="#equipmentGuides" data-i18n="footer.equipGuides">Thông số đội tàu & Container</a></li>
                     </ul>
                 </div>
             </div>
@@ -1270,17 +1399,17 @@
                 <div class="manifest-stats-row">
                     <div class="stat-box">
                         <span class="stat-title">TỔNG THỂ TÍCH (CBM)</span>
-                        <div class="stat-val" id="modalTotalCbm">0.000 m³</div>
-                        <small id="modalTotalCft">0.0 CFT</small>
+                        <div class="stat-val" id="modalTotalCbm">0,000 m³</div>
+                        <small id="modalTotalCft">0,0 CFT</small>
                     </div>
                     <div class="stat-box">
                         <span class="stat-title">TỔNG KHỐI LƯỢNG (GROSS)</span>
                         <div class="stat-val" id="modalTotalWeight">0 kg</div>
-                        <small id="modalMaxPayload">Max: 28,200 kg</small>
+                        <small id="modalMaxPayload">Max: 28.200 kg</small>
                     </div>
                     <div class="stat-box highlight">
                         <span class="stat-title">TRỌNG LƯỢNG TÍNH CƯỚC (W/M)</span>
-                        <div class="stat-val" id="modalFreightTon">0.00 FT</div>
+                        <div class="stat-val" id="modalFreightTon">0,00 FT</div>
                         <small>MAX(CBM, Tấn thực tế)</small>
                     </div>
                     <div class="stat-box">
@@ -1370,7 +1499,7 @@
                     <strong>Định dạng cột chuẩn:</strong> <code>Tên mã hàng</code> &nbsp;⇥&nbsp; <code>Dài</code> &nbsp;⇥&nbsp; <code>Rộng</code> &nbsp;⇥&nbsp; <code>Cao</code> &nbsp;⇥&nbsp; <code>Số lượng</code> &nbsp;⇥&nbsp; <code>Đơn trọng kg (không bắt buộc)</code> — có thể kèm cột <code>STT</code> hoặc dòng tiêu đề.
                 </div>
 
-                <textarea id="pasteExcelInput" class="paste-textarea" rows="7" placeholder="Nhấn Ctrl+V (hoặc Cmd+V) để dán các dòng từ Excel vào đây...&#10;Ví dụ (đơn vị inch):&#10;0755946	14	13	8.5	175	15&#10;0770867	16	14	8.5	1042	0"></textarea>
+                <textarea id="pasteExcelInput" class="paste-textarea" rows="7" placeholder="Nhấn Ctrl+V (hoặc Cmd+V) để dán các dòng từ Excel vào đây...&#10;Ví dụ (đơn vị inch):&#10;0755946	14	13	8,5	175	15&#10;0770867	16	14	8,5	1042	0"></textarea>
 
                 <div class="paste-preview-box">
                     <div class="paste-preview-header">
@@ -1450,8 +1579,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-    <script src="i18n.js?v=20261128-f1"></script>
+    <script src="i18n.js?v=20261231-f1"></script>
     <script src="simulation3d.js?v=20261231-f1"></script>
-    <script src="main.js?v=20261231-f5"></script>
+    <script src="main.js?v=20261231-f7"></script>
 </body>
 </html>
